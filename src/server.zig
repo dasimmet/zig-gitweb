@@ -13,6 +13,7 @@ pub const Options = struct {
     config_path: ?[]const u8 = null,
     scan_path: ?[]const u8 = null,
     static_dir: []const u8 = "static",
+    include_non_bare: bool = false,
     show_help: bool = false,
 };
 
@@ -36,6 +37,7 @@ const usage =
     \\  -c, --config <file>     Path to gitweb.conf
     \\  -s, --scan-path <dir>   Override scan-path directory
     \\      --static-dir <dir>  Static files directory (default: static)
+    \\      --include-non-bare  Also discover and serve non-bare repositories
     \\  -h, --help              Show this help message and exit
     \\
 ;
@@ -67,6 +69,8 @@ pub fn parseArgs(args: []const []const u8) ArgError!Options {
             i += 1;
             if (i >= args.len) return error.MissingValue;
             opts.static_dir = args[i];
+        } else if (std.mem.eql(u8, arg, "--include-non-bare")) {
+            opts.include_non_bare = true;
         } else {
             return error.UnknownOption;
         }
@@ -131,7 +135,7 @@ pub fn main(init: std.process.Init) !void {
         try arg_list.append(gpa, arg);
     }
 
-    const opts = parseArgs(arg_list.items) catch |err| {
+    var opts = parseArgs(arg_list.items) catch |err| {
         std.debug.print("Error parsing arguments: {s}\n\n{s}", .{ @errorName(err), usage });
         std.process.exit(1);
     };
@@ -144,6 +148,13 @@ pub fn main(init: std.process.Init) !void {
     app.initGit();
     defer app.deinitGit();
     app.setupEnvironment();
+
+    var resolved_scan_path: ?[:0]u8 = null;
+    defer if (resolved_scan_path) |p| gpa.free(p);
+    if (opts.scan_path) |sp| {
+        resolved_scan_path = try std.Io.Dir.cwd().realPathFileAlloc(io, sp, gpa);
+        opts.scan_path = resolved_scan_path.?;
+    }
 
     const address = try std.Io.net.IpAddress.resolve(io, opts.host, opts.port);
     var tcp_server = try address.listen(io, .{ .reuse_address = true });
@@ -230,6 +241,10 @@ fn handleConnection(
             ctx.allocator.free(old);
         }
         ctx.cfg.scanpath = try ctx.allocator.dupe(u8, sp);
+    }
+
+    if (opts.include_non_bare) {
+        ctx.cfg.include_non_bare = true;
     }
 
     ctx.env.query_string = parts.query;
@@ -354,20 +369,23 @@ test parseArgs {
     try testing.expect(defaults.config_path == null);
     try testing.expect(defaults.scan_path == null);
     try testing.expectEqualStrings("static", defaults.static_dir);
+    try testing.expect(!defaults.include_non_bare);
     try testing.expect(!defaults.show_help);
 
     const custom = try parseArgs(&.{
-        "-H",          "0.0.0.0",
-        "--port",      "9090",
-        "-c",          "/tmp/gitweb.conf",
-        "--scan-path", "/srv/git",
-        "--static-dir", "/srv/static",
+        "-H",                 "0.0.0.0",
+        "--port",             "9090",
+        "-c",                 "/tmp/gitweb.conf",
+        "--scan-path",        "/srv/git",
+        "--static-dir",       "/srv/static",
+        "--include-non-bare",
     });
     try testing.expectEqualStrings("0.0.0.0", custom.host);
     try testing.expectEqual(@as(u16, 9090), custom.port);
     try testing.expectEqualStrings("/tmp/gitweb.conf", custom.config_path.?);
     try testing.expectEqualStrings("/srv/git", custom.scan_path.?);
     try testing.expectEqualStrings("/srv/static", custom.static_dir);
+    try testing.expect(custom.include_non_bare);
 
     const help = try parseArgs(&.{"--help"});
     try testing.expect(help.show_help);

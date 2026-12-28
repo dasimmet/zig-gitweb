@@ -173,6 +173,7 @@ pub const Config = struct {
     enable_subject_links: bool,
     enable_html_serving: bool,
     enable_tree_linenumbers: bool,
+    include_non_bare: bool,
     favicon: []const u8,
     footer: ?[]const u8,
     head_include: ?[]const u8,
@@ -340,8 +341,11 @@ pub const Context = struct {
         defer self.allocator.free(desc_path);
 
         const desc = blk: {
-            const file = std.Io.Dir.openFileAbsolute(self.io, desc_path, .{}) catch {
-                break :blk "";
+            const file = std.Io.Dir.openFileAbsolute(self.io, desc_path, .{}) catch open_git_desc: {
+                if (!self.cfg.include_non_bare) break :blk "";
+                const git_desc_path = std.fmt.allocPrint(self.allocator, "{s}/.git/description", .{repo_path}) catch break :blk "";
+                defer self.allocator.free(git_desc_path);
+                break :open_git_desc std.Io.Dir.openFileAbsolute(self.io, git_desc_path, .{}) catch break :blk "";
             };
             defer file.close(self.io);
 
@@ -448,6 +452,7 @@ fn initDefaultConfig(allocator: std.mem.Allocator) !Config {
         .enable_subject_links = false,
         .enable_html_serving = false,
         .enable_tree_linenumbers = true,
+        .include_non_bare = false,
         .favicon = "/favicon.ico",
         .footer = null,
         .head_include = null,

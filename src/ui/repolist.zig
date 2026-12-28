@@ -20,7 +20,7 @@ pub fn repolist(ctx: *gitweb.Context, writer: anytype) !void {
     if (ctx.cfg.scanpath) |scan_path| {
         // std.debug.print("repolist: Scanning path: {s}\n", .{scan_path});
 
-        var dir = std.Io.Dir.openDirAbsolute(ctx.io, scan_path, .{ .iterate = true }) catch {
+        var dir = std.Io.Dir.cwd().openDir(ctx.io, scan_path, .{ .iterate = true }) catch {
             try writer.writeAll("<div class='repolist-empty'>Failed to open repository directory</div>\n");
             try writer.writeAll("</div>\n");
             return;
@@ -60,10 +60,20 @@ pub fn repolist(ctx: *gitweb.Context, writer: anytype) !void {
                     break :blk false;
                 };
 
-                std.Io.Dir.accessAbsolute(ctx.io, head_path, .{}) catch {
-                    break :blk false;
-                };
-                break :blk true;
+                if (std.Io.Dir.cwd().access(ctx.io, head_path, .{})) |_| {
+                    break :blk true;
+                } else |_| {}
+
+                if (ctx.cfg.include_non_bare) {
+                    const git_dir_path = std.fmt.bufPrint(&head_buf, "{s}/.git", .{repo_path}) catch {
+                        break :blk false;
+                    };
+                    if (std.Io.Dir.cwd().access(ctx.io, git_dir_path, .{})) |_| {
+                        break :blk true;
+                    } else |_| {}
+                }
+
+                break :blk false;
             };
 
             if (is_git_repo) {
@@ -79,8 +89,10 @@ pub fn repolist(ctx: *gitweb.Context, writer: anytype) !void {
                 const desc_path = std.fmt.bufPrint(&desc_buf, "{s}/description", .{repo_path}) catch continue;
 
                 const description = blk: {
-                    const file = std.Io.Dir.openFileAbsolute(ctx.io, desc_path, .{}) catch {
-                        break :blk "";
+                    const file = std.Io.Dir.cwd().openFile(ctx.io, desc_path, .{}) catch open_git_desc: {
+                        if (!ctx.cfg.include_non_bare) break :blk "";
+                        const git_desc_path = std.fmt.bufPrint(&desc_buf, "{s}/.git/description", .{repo_path}) catch break :blk "";
+                        break :open_git_desc std.Io.Dir.cwd().openFile(ctx.io, git_desc_path, .{}) catch break :blk "";
                     };
                     defer file.close(ctx.io);
 

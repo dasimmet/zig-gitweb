@@ -242,6 +242,8 @@ pub const ConfigParser = struct {
             ctx.cfg.enable_tree_linenumbers = parsing.parseBool(value);
         } else if (std.mem.eql(u8, key, "enable-blame")) {
             ctx.cfg.enable_blame = parsing.parseBool(value);
+        } else if (std.mem.eql(u8, key, "include-non-bare")) {
+            ctx.cfg.include_non_bare = parsing.parseBool(value);
         } else if (std.mem.eql(u8, key, "max-repo-count")) {
             ctx.cfg.max_repo_count = std.fmt.parseInt(u32, value, 10) catch 50;
         } else if (std.mem.eql(u8, key, "max-commit-count")) {

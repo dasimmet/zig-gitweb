@@ -1,5 +1,6 @@
 const std = @import("std");
 const gitweb = @import("gitweb.zig");
+const parsing = @import("parsing.zig");
 
 pub fn loadConfig(ctx: *gitweb.Context) !void {
     // Check GITWEB_CONFIG environment variable, then binary directory, then cwd, then default location
@@ -106,6 +107,8 @@ fn setGlobalConfig(ctx: *gitweb.Context, key: []const u8, value: []const u8) !vo
             ctx.allocator.free(old);
         }
         ctx.cfg.project_list = try ctx.allocator.dupe(u8, value);
+    } else if (std.mem.eql(u8, key, "include-non-bare")) {
+        ctx.cfg.include_non_bare = parsing.parseBool(value);
     }
 }
 
