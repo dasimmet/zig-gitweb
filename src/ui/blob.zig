@@ -79,7 +79,7 @@ pub fn blob(ctx: *gitweb.Context, writer: anytype) !void {
         try writer.writeAll(" (");
         try html.htmlEscape(writer, std.mem.span(author.name));
         try writer.writeAll(", ");
-        try shared.formatAge(writer, commit_time);
+        try shared.formatAge(ctx.io, writer, commit_time);
         try writer.writeAll(")</div>\n");
     }
 

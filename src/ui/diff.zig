@@ -119,7 +119,7 @@ pub fn diff(ctx: *gitweb.Context, writer: anytype) !void {
     if (path) |p| {
         // Set path filter
         var pathspec = std.mem.zeroes(c.git_strarray);
-        const c_path = try std.heap.c_allocator.dupeZ(u8, p);
+        const c_path = try std.heap.c_allocator.dupeSentinel(u8, p, 0);
         defer std.heap.c_allocator.free(c_path);
 
         const c_path_ptr: [*c]u8 = @constCast(c_path.ptr);

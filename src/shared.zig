@@ -148,44 +148,44 @@ pub fn expandTilde(allocator: std.mem.Allocator, path: []const u8) ![]const u8 {
         return allocator.dupe(u8, path);
     }
 
-    const home = std.process.getEnvVarOwned(allocator, "HOME") catch {
+    const home_ptr = std.c.getenv("HOME") orelse {
         return allocator.dupe(u8, path);
     };
-    defer allocator.free(home);
+    const home = std.mem.span(home_ptr);
 
     return std.fmt.allocPrint(allocator, "{s}{s}", .{ home, path[1..] });
 }
 
-pub fn fileExists(path: []const u8) bool {
-    std.fs.accessAbsolute(path, .{}) catch return false;
+pub fn fileExists(io: std.Io, path: []const u8) bool {
+    std.Io.Dir.accessAbsolute(io, path, .{}) catch return false;
     return true;
 }
 
-pub fn isDirectory(path: []const u8) bool {
-    const file = std.fs.openFileAbsolute(path, .{}) catch return false;
-    defer file.close();
+pub fn isDirectory(io: std.Io, path: []const u8) bool {
+    const file = std.Io.Dir.openFileAbsolute(io, path, .{}) catch return false;
+    defer file.close(io);
 
-    const stat = file.stat() catch return false;
+    const stat = file.stat(io) catch return false;
     return stat.kind == .directory;
 }
 
-pub fn isGitRepository(path: []const u8) bool {
+pub fn isGitRepository(io: std.Io, path: []const u8) bool {
     // Use stack buffer for path construction to avoid allocations
     var buf: [1024]u8 = undefined;
 
     // Check for .git directory
     const git_dir = std.fmt.bufPrint(&buf, "{s}/.git", .{path}) catch return false;
-    if (isDirectory(git_dir)) return true;
+    if (isDirectory(io, git_dir)) return true;
 
     // Check for bare repository (has refs, objects, HEAD)
     const refs = std.fmt.bufPrint(&buf, "{s}/refs", .{path}) catch return false;
-    if (!isDirectory(refs)) return false;
+    if (!isDirectory(io, refs)) return false;
 
     const objects = std.fmt.bufPrint(&buf, "{s}/objects", .{path}) catch return false;
-    if (!isDirectory(objects)) return false;
+    if (!isDirectory(io, objects)) return false;
 
     const head = std.fmt.bufPrint(&buf, "{s}/HEAD", .{path}) catch return false;
-    return fileExists(head);
+    return fileExists(io, head);
 }
 
 pub const RepoInfo = struct {
@@ -197,7 +197,7 @@ pub const RepoInfo = struct {
     is_bare: bool,
 };
 
-pub fn getRepoInfo(allocator: std.mem.Allocator, path: []const u8) !RepoInfo {
+pub fn getRepoInfo(io: std.Io, allocator: std.mem.Allocator, path: []const u8) !RepoInfo {
     var info = RepoInfo{
         .path = try allocator.dupe(u8, path),
         .name = std.fs.path.basename(path),
@@ -211,16 +211,18 @@ pub fn getRepoInfo(allocator: std.mem.Allocator, path: []const u8) !RepoInfo {
     const git_dir = try std.fmt.allocPrint(allocator, "{s}/.git", .{path});
     defer allocator.free(git_dir);
 
-    const repo_root = if (isDirectory(git_dir)) git_dir else path;
-    info.is_bare = !isDirectory(git_dir);
+    const repo_root = if (isDirectory(io, git_dir)) git_dir else path;
+    info.is_bare = !isDirectory(io, git_dir);
 
     // Read description file
     const desc_path = try std.fmt.allocPrint(allocator, "{s}/description", .{repo_root});
     defer allocator.free(desc_path);
 
-    if (std.fs.openFileAbsolute(desc_path, .{})) |file| {
-        defer file.close();
-        const content = file.readToEndAlloc(allocator, 1024) catch "";
+    if (std.Io.Dir.openFileAbsolute(io, desc_path, .{})) |file| {
+        defer file.close(io);
+        var read_buf: [1024]u8 = undefined;
+        var file_reader = file.reader(io, &read_buf);
+        const content = file_reader.interface.allocRemaining(allocator, .limited(1024)) catch "";
         info.description = std.mem.trim(u8, content, " \t\r\n");
     } else |_| {
         info.description = "Unnamed repository; edit this file 'description' to name the repository.";
@@ -230,10 +232,10 @@ pub fn getRepoInfo(allocator: std.mem.Allocator, path: []const u8) !RepoInfo {
     const head_path = try std.fmt.allocPrint(allocator, "{s}/HEAD", .{repo_root});
     defer allocator.free(head_path);
 
-    if (std.fs.openFileAbsolute(head_path, .{})) |file| {
-        defer file.close();
-        const stat = file.stat() catch undefined;
-        info.last_modified = @intCast(stat.mtime);
+    if (std.Io.Dir.openFileAbsolute(io, head_path, .{})) |file| {
+        defer file.close(io);
+        const stat = file.stat(io) catch return info;
+        info.last_modified = stat.mtime.toSeconds();
     } else |_| {}
 
     return info;
@@ -253,6 +255,7 @@ pub fn getMimeType(filename: []const u8) []const u8 {
     if (std.mem.eql(u8, ext, ".jpg") or std.mem.eql(u8, ext, ".jpeg")) return "image/jpeg";
     if (std.mem.eql(u8, ext, ".gif")) return "image/gif";
     if (std.mem.eql(u8, ext, ".svg")) return "image/svg+xml";
+    if (std.mem.eql(u8, ext, ".ico")) return "image/x-icon";
     if (std.mem.eql(u8, ext, ".pdf")) return "application/pdf";
     if (std.mem.eql(u8, ext, ".zip")) return "application/zip";
     if (std.mem.eql(u8, ext, ".tar")) return "application/x-tar";

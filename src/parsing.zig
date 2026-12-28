@@ -331,30 +331,30 @@ test truncateString {
 
 test formatFileSize {
     const allocator = testing.allocator;
-    var list: std.ArrayList(u8) = .empty;
-    defer list.deinit(allocator);
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
 
-    try formatFileSize(1024, list.writer(allocator));
-    try testing.expectEqualStrings("1.0 KB", list.items);
+    try formatFileSize(1024, &out.writer);
+    try testing.expectEqualStrings("1.0 KB", out.written());
 }
 
 test formatTimestamp {
     const allocator = testing.allocator;
-    var list: std.ArrayList(u8) = .empty;
-    defer list.deinit(allocator);
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
 
     // Test formatting works without error
-    try formatTimestamp(1704067200, list.writer(allocator));
-    try testing.expect(list.items.len > 0);
+    try formatTimestamp(1704067200, &out.writer);
+    try testing.expect(out.written().len > 0);
 }
 
 test formatDuration {
     const allocator = testing.allocator;
-    var list: std.ArrayList(u8) = .empty;
-    defer list.deinit(allocator);
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
 
-    try formatDuration(3661, list.writer(allocator)); // 1 hour, 1 minute, 1 second
-    try testing.expect(std.mem.indexOf(u8, list.items, "h") != null);
+    try formatDuration(3661, &out.writer); // 1 hour, 1 minute, 1 second
+    try testing.expect(std.mem.indexOf(u8, out.written(), "h") != null);
 }
 
 test extractEmail {

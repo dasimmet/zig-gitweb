@@ -88,8 +88,8 @@ const StatsData = struct {
             .total_commits = 0,
             .authors = std.StringHashMap(usize).init(allocator),
             .commits_by_date = std.StringHashMap(usize).init(allocator),
-            .commits_by_dow = [_]usize{0} ** 7,
-            .commits_by_hour = [_]usize{0} ** 24,
+            .commits_by_dow = @splat(0),
+            .commits_by_hour = @splat(0),
             .file_changes = std.StringHashMap(usize).init(allocator),
             .recent_commits = std.ArrayList(CommitInfo).empty,
         };
@@ -173,7 +173,7 @@ fn collectStatistics(ctx: *gitweb.Context, repo: *git.Repository) !StatsData {
 }
 
 fn collectStatisticsFromWalk(ctx: *gitweb.Context, repo: *git.Repository, walk: *git.RevWalk, stats_data: *StatsData) !StatsData {
-    const now = std.time.timestamp();
+    const now = std.Io.Clock.real.now(ctx.io).toSeconds();
     const thirty_days_ago = now - (30 * 24 * 60 * 60);
 
     // Process all commits in the branch/repository

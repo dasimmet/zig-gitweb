@@ -1,7 +1,5 @@
 const std = @import("std");
-pub const c = @cImport({
-    @cInclude("git2.h");
-});
+pub const c = @import("git2");
 
 pub const GitError = error{
     InitFailed,
@@ -40,7 +38,7 @@ pub const Repository = struct {
 
     pub fn open(path: []const u8) !Repository {
         var repo: ?*c.git_repository = null;
-        const c_path = try std.heap.c_allocator.dupeZ(u8, path);
+        const c_path = try std.heap.c_allocator.dupeSentinel(u8, path, 0);
         defer std.heap.c_allocator.free(c_path);
 
         const result = c.git_repository_open(&repo, c_path);
@@ -53,7 +51,7 @@ pub const Repository = struct {
 
     pub fn openBare(path: []const u8) !Repository {
         var repo: ?*c.git_repository = null;
-        const c_path = try std.heap.c_allocator.dupeZ(u8, path);
+        const c_path = try std.heap.c_allocator.dupeSentinel(u8, path, 0);
         defer std.heap.c_allocator.free(c_path);
 
         const result = c.git_repository_open_bare(&repo, c_path);
@@ -79,7 +77,7 @@ pub const Repository = struct {
 
     pub fn getReference(self: *Repository, name: []const u8) !Reference {
         var ref: ?*c.git_reference = null;
-        const c_name = try std.heap.c_allocator.dupeZ(u8, name);
+        const c_name = try std.heap.c_allocator.dupeSentinel(u8, name, 0);
         defer std.heap.c_allocator.free(c_name);
 
         const result = c.git_reference_lookup(&ref, self.repo, c_name);
@@ -338,7 +336,7 @@ pub const Tree = struct {
     }
 
     pub fn entryByName(self: *Tree, name: []const u8) ?*const c.git_tree_entry {
-        const c_name = std.heap.c_allocator.dupeZ(u8, name) catch return null;
+        const c_name = std.heap.c_allocator.dupeSentinel(u8, name, 0) catch return null;
         defer std.heap.c_allocator.free(c_name);
         return c.git_tree_entry_byname(self.tree, c_name);
     }
@@ -408,7 +406,7 @@ pub const RevWalk = struct {
     }
 
     pub fn pushRef(self: *RevWalk, refname: []const u8) !void {
-        const c_name = try std.heap.c_allocator.dupeZ(u8, refname);
+        const c_name = try std.heap.c_allocator.dupeSentinel(u8, refname, 0);
         defer std.heap.c_allocator.free(c_name);
 
         const result = c.git_revwalk_push_ref(self.walk, c_name);
@@ -516,7 +514,7 @@ pub const Blame = struct {
 
     pub fn file(repo: *c.git_repository, path: []const u8, opts: ?*c.git_blame_options) !Blame {
         var blame: ?*c.git_blame = null;
-        const c_path = try std.heap.c_allocator.dupeZ(u8, path);
+        const c_path = try std.heap.c_allocator.dupeSentinel(u8, path, 0);
         defer std.heap.c_allocator.free(c_path);
 
         const result = c.git_blame_file(&blame, repo, c_path, opts);
@@ -558,7 +556,7 @@ pub fn oidToString(oid: *const c.git_oid) ![40]u8 {
 
 pub fn stringToOid(str: []const u8) !c.git_oid {
     var oid: c.git_oid = undefined;
-    const c_str = try std.heap.c_allocator.dupeZ(u8, str);
+    const c_str = try std.heap.c_allocator.dupeSentinel(u8, str, 0);
     defer std.heap.c_allocator.free(c_str);
 
     if (c.git_oid_fromstr(&oid, c_str) != 0) {

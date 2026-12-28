@@ -14,7 +14,7 @@ pub fn cacheStats(ctx: *gitweb.Context, writer: anytype) !void {
     try writer.writeAll("<h2>Cache Statistics</h2>\n");
 
     // Get cache statistics
-    const stats = try cache.getCacheStats(ctx.allocator, ctx.cfg.cache_root);
+    const stats = try cache.getCacheStats(ctx.allocator, ctx.io, ctx.cfg.cache_root);
 
     // General statistics
     try writer.writeAll("<div class='stats-summary'>\n");
@@ -119,7 +119,7 @@ pub fn cacheClear(ctx: *gitweb.Context, writer: anytype) !void {
         return error.MethodNotAllowed;
     }
 
-    try cache.clearCache(ctx.allocator, ctx.cfg.cache_root);
+    try cache.clearCache(ctx.allocator, ctx.io, ctx.cfg.cache_root);
 
     // Redirect back to stats page
     ctx.page.status = 303;
@@ -140,7 +140,7 @@ pub fn cacheInvalidate(ctx: *gitweb.Context, writer: anytype) !void {
 
     const pattern = ctx.query.get("pattern") orelse return error.MissingParameter;
 
-    try cache.invalidateCache(ctx.allocator, ctx.cfg.cache_root, pattern);
+    try cache.invalidateCache(ctx.allocator, ctx.io, ctx.cfg.cache_root, pattern);
 
     // Redirect back to stats page
     ctx.page.status = 303;

@@ -3,66 +3,56 @@ const gitweb = @import("gitweb.zig");
 
 pub fn loadConfig(ctx: *gitweb.Context) !void {
     // Check GITWEB_CONFIG environment variable, then binary directory, then cwd, then default location
-    const config_file = std.process.getEnvVarOwned(ctx.allocator, "GITWEB_CONFIG") catch |err| blk: {
-        if (err == error.EnvironmentVariableNotFound) {
-            // Try to get the binary's directory
-            const exe_path = try std.fs.selfExePathAlloc(ctx.allocator);
-            defer ctx.allocator.free(exe_path);
+    const config_file = if (ctx.getEnv("GITWEB_CONFIG")) |env_val|
+        try ctx.allocator.dupe(u8, env_val)
+    else blk: {
+        // Try to get the binary's directory
+        const exe_path = try std.process.executablePathAlloc(ctx.io, ctx.allocator);
+        defer ctx.allocator.free(exe_path);
 
-            const exe_dir = std.fs.path.dirname(exe_path) orelse ".";
-            const binary_conf = try std.fs.path.join(ctx.allocator, &.{ exe_dir, "gitweb.conf" });
-            defer ctx.allocator.free(binary_conf);
+        const exe_dir = std.fs.path.dirname(exe_path) orelse ".";
+        const binary_conf = try std.fs.path.join(ctx.allocator, &.{ exe_dir, "gitweb.conf" });
+        defer ctx.allocator.free(binary_conf);
 
-            // Debug output to stderr (commented out for production)
-            // std.debug.print("Checking for config at: {s}\n", .{binary_conf});
-
-            // Try binary directory first
-            if (std.fs.openFileAbsolute(binary_conf, .{})) |f| {
-                f.close();
-                // std.debug.print("Found config in binary directory: {s}\n", .{binary_conf});
-                break :blk try ctx.allocator.dupe(u8, binary_conf);
+        // Try binary directory first
+        if (std.Io.Dir.openFileAbsolute(ctx.io, binary_conf, .{})) |f| {
+            f.close(ctx.io);
+            break :blk try ctx.allocator.dupe(u8, binary_conf);
+        } else |_| {
+            // Try current working directory
+            if (std.Io.Dir.cwd().access(ctx.io, "gitweb.conf", .{})) |_| {
+                break :blk try ctx.allocator.dupe(u8, "gitweb.conf");
             } else |_| {
-                // Try current working directory
-                // std.debug.print("Checking for config at: gitweb.conf (cwd)\n", .{});
-                if (std.fs.cwd().access("gitweb.conf", .{})) |_| {
-                    // std.debug.print("Found config in current directory\n", .{});
-                    break :blk try ctx.allocator.dupe(u8, "gitweb.conf");
-                } else |_| {
-                    // Fall back to default location
-                    // std.debug.print("Checking for config at: /etc/gitweb.conf\n", .{});
-                    break :blk try ctx.allocator.dupe(u8, "/etc/gitweb.conf");
-                }
+                // Fall back to default location
+                break :blk try ctx.allocator.dupe(u8, "/etc/gitweb.conf");
             }
         }
-        return err;
     };
     defer ctx.allocator.free(config_file);
 
-    // std.debug.print("Attempting to load config from: {s}\n", .{config_file});
+    try loadConfigFromFile(ctx, config_file);
+}
 
+pub fn loadConfigFromFile(ctx: *gitweb.Context, config_file: []const u8) !void {
     // Try to open and parse config file
-    const file = if (std.fs.path.isAbsolute(config_file))
-        std.fs.openFileAbsolute(config_file, .{})
+    const content = (if (std.fs.path.isAbsolute(config_file))
+        std.Io.Dir.openFileAbsolute(ctx.io, config_file, .{})
     else
-        std.fs.cwd().openFile(config_file, .{});
-
-    const opened_file = file catch |err| {
+        std.Io.Dir.cwd().openFile(ctx.io, config_file, .{})) catch |err| {
         if (err == error.FileNotFound) {
             // Config file is optional, use defaults
-            // std.debug.print("Config file not found at {s}, using defaults\n", .{config_file});
             return;
         }
-        // std.debug.print("Error opening config file: {}\n", .{err});
         return err;
     };
-    defer opened_file.close();
+    defer content.close(ctx.io);
 
-    // std.debug.print("Successfully opened config file: {s}\n", .{config_file});
+    var read_buf: [4096]u8 = undefined;
+    var file_reader = content.reader(ctx.io, &read_buf);
+    const bytes = try file_reader.interface.allocRemaining(ctx.allocator, .unlimited);
+    defer ctx.allocator.free(bytes);
 
-    const content = try opened_file.readToEndAlloc(ctx.allocator, std.math.maxInt(usize));
-    defer ctx.allocator.free(content);
-
-    try parseConfig(ctx, content);
+    try parseConfig(ctx, bytes);
 }
 
 fn parseConfig(ctx: *gitweb.Context, content: []const u8) !void {

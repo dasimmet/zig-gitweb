@@ -21,7 +21,7 @@ const ui_plain = @import("ui/plain.zig");
 const ui_search = @import("ui/search.zig");
 const ui_cache_stats = @import("ui/cache_stats.zig");
 
-pub const CommandHandler = fn (ctx: *gitweb.Context, writer: std.io.AnyWriter) anyerror!void;
+pub const CommandHandler = fn (ctx: *gitweb.Context, writer: *std.Io.Writer) anyerror!void;
 
 pub const Command = struct {
     name: []const u8,
@@ -124,7 +124,7 @@ const testing = std.testing;
 
 test "dispatch default routing" {
     const allocator = testing.allocator;
-    var ctx = try gitweb.Context.init(allocator);
+    var ctx = try gitweb.Context.init(allocator, testing.io);
     defer ctx.deinit();
 
     var buffer: std.ArrayList(u8) = .empty;

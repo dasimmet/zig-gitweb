@@ -3,39 +3,27 @@ const gitweb = @import("gitweb.zig");
 const cache = @import("cache.zig");
 const cmd = @import("cmd.zig");
 const config = @import("config.zig");
-const html = @import("html.zig");
-const ui = @import("ui/shared.zig");
-const git = @import("git.zig");
+const app = @import("app.zig");
 
-pub const version = "v0.1.0";
+pub const version = app.version;
 
 test {
     @import("std").testing.refAllDecls(@This());
 }
 
-pub fn main() !void {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+pub fn main(init: std.process.Init) !void {
+    const allocator = init.gpa;
 
     // Initialize libgit2
-    _ = git.c.git_libgit2_init();
-    defer _ = git.c.git_libgit2_shutdown();
-
-    // Set safe.directory to allow access to all repositories
-    // This is needed when running as a different user (e.g., www-data)
-    var git_config: ?*git.c.git_config = null;
-    if (git.c.git_config_open_default(&git_config) == 0) {
-        defer git.c.git_config_free(git_config);
-        // Add all directories as safe
-        _ = git.c.git_config_set_string(git_config, "safe.directory", "*");
-    }
+    app.initGit();
+    defer app.deinitGit();
 
     // Set up environment similar to cgit's constructor
-    try setupEnvironment();
+    app.setupEnvironment();
 
     // Initialize context
-    var ctx = try gitweb.Context.init(allocator);
+    var ctx = try gitweb.Context.init(allocator, init.io);
+    ctx.environ_map = init.environ_map;
     defer ctx.deinit();
 
     // Parse configuration
@@ -45,35 +33,16 @@ pub fn main() !void {
     try processCgiRequest(&ctx);
 }
 
-fn setupEnvironment() !void {
-    // Similar to cgit's constructor_environment
-    // In Zig 0.15, we use C's setenv since std doesn't have it
-    const c = @cImport({
-        @cInclude("stdlib.h");
-    });
-    _ = c.setenv("GIT_CONFIG_NOSYSTEM", "1", 1);
-    _ = c.setenv("GIT_ATTR_NOSYSTEM", "1", 1);
-    // Note: In Zig we don't unset HOME/XDG_CONFIG_HOME for safety
-}
-
 fn processCgiRequest(ctx: *gitweb.Context) !void {
-    const stdout = std.fs.File.stdout().deprecatedWriter();
+    var stdout_buf: [4096]u8 = undefined;
+    var stdout_writer = std.Io.File.stdout().writer(ctx.io, &stdout_buf);
+    const stdout = &stdout_writer.interface;
+    defer stdout.flush() catch {};
 
     // Parse CGI environment variables
-    const query_string = std.process.getEnvVarOwned(ctx.allocator, "QUERY_STRING") catch blk: {
-        break :blk try ctx.allocator.dupe(u8, "");
-    };
-    defer ctx.allocator.free(query_string);
-
-    const path_info = std.process.getEnvVarOwned(ctx.allocator, "PATH_INFO") catch blk: {
-        break :blk try ctx.allocator.dupe(u8, "");
-    };
-    defer ctx.allocator.free(path_info);
-
-    const request_method = std.process.getEnvVarOwned(ctx.allocator, "REQUEST_METHOD") catch blk: {
-        break :blk try ctx.allocator.dupe(u8, "GET");
-    };
-    defer ctx.allocator.free(request_method);
+    const query_string = ctx.getEnv("QUERY_STRING") orelse "";
+    const path_info = ctx.getEnv("PATH_INFO") orelse "";
+    const request_method = ctx.getEnv("REQUEST_METHOD") orelse "GET";
 
     // Parse request
     try ctx.parseRequest(query_string, path_info, request_method);
@@ -86,43 +55,28 @@ fn processCgiRequest(ctx: *gitweb.Context) !void {
     }
 
     // Check if this is a non-HTML content request
-    if (std.mem.eql(u8, ctx.cmd, "plain") or
-        std.mem.eql(u8, ctx.cmd, "snapshot") or
-        std.mem.eql(u8, ctx.cmd, "patch") or
-        std.mem.eql(u8, ctx.cmd, "atom") or
-        std.mem.eql(u8, ctx.cmd, "rawdiff") or
-        std.mem.eql(u8, ctx.cmd, "clone"))
-    {
+    if (app.isNonHtmlCommand(ctx.cmd)) {
         // We need to buffer the content so we can determine MIME type first
-        var content_buffer: std.ArrayList(u8) = .empty;
-        defer content_buffer.deinit(ctx.allocator);
+        var content_writer: std.Io.Writer.Allocating = .init(ctx.allocator);
+        defer content_writer.deinit();
 
         // Call the handler to set MIME type and generate content
-        try cmd.dispatch(ctx, content_buffer.writer(ctx.allocator));
+        try cmd.dispatch(ctx, &content_writer.writer);
 
         // Now output headers with correct MIME type
         try stdout.print("Content-Type: {s}\r\n", .{ctx.page.mimetype});
 
         // Add Content-Disposition header
-        if (ctx.page.filename) |filename| {
-            if (filename.len > 0) {
-                // Use inline for images and PDFs (viewable in browser), attachment for others
-                const disposition = if (std.mem.startsWith(u8, ctx.page.mimetype, "image/") or
-                    std.mem.eql(u8, ctx.page.mimetype, "application/pdf") or
-                    std.mem.eql(u8, ctx.page.mimetype, "text/plain") or
-                    std.mem.eql(u8, ctx.page.mimetype, "text/html"))
-                    "inline"
-                else
-                    "attachment";
-                try stdout.print("Content-Disposition: {s}; filename=\"{s}\"\r\n", .{ disposition, filename });
-            }
+        if (try app.getContentDisposition(ctx)) |disposition| {
+            defer ctx.allocator.free(disposition);
+            try stdout.print("Content-Disposition: {s}\r\n", .{disposition});
         }
 
         try stdout.writeAll("Cache-Control: no-cache, no-store\r\n");
         try stdout.writeAll("\r\n");
 
         // Output the content
-        try stdout.writeAll(content_buffer.items);
+        try stdout.writeAll(content_writer.written());
         return;
     }
 
@@ -134,30 +88,19 @@ fn processCgiRequest(ctx: *gitweb.Context) !void {
 
     // If caching is enabled, we need to buffer for cache update
     if (ctx.cfg.cache_enabled) {
-        var buffer: std.ArrayList(u8) = .empty;
-        defer buffer.deinit(ctx.allocator);
+        var buffer: std.Io.Writer.Allocating = .init(ctx.allocator);
+        defer buffer.deinit();
 
         // Generate HTML content to buffer
-        try generateHtmlContent(ctx, buffer.writer(ctx.allocator));
+        try app.generateHtmlContent(ctx, &buffer.writer);
 
         // Write to stdout
-        try stdout.writeAll(buffer.items);
+        try stdout.writeAll(buffer.written());
 
         // Update cache
-        try cache.updateCache(ctx, buffer.items);
+        try cache.updateCache(ctx, buffer.written());
     } else {
         // Stream directly to stdout for best performance
-        try generateHtmlContent(ctx, stdout);
+        try app.generateHtmlContent(ctx, stdout);
     }
-}
-
-fn generateHtmlContent(ctx: *gitweb.Context, writer: anytype) !void {
-    // Write HTML header
-    try html.writeHeader(ctx, writer);
-
-    // Route to appropriate handler based on command
-    try cmd.dispatch(ctx, writer);
-
-    // Write HTML footer
-    try html.writeFooter(ctx, writer);
 }

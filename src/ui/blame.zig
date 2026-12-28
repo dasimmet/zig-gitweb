@@ -97,7 +97,7 @@ pub fn blame(ctx: *gitweb.Context, writer: anytype) !void {
 
     // Generate blame
     var blame_obj: ?*c.git_blame = null;
-    const c_path = try std.heap.c_allocator.dupeZ(u8, path);
+    const c_path = try std.heap.c_allocator.dupeSentinel(u8, path, 0);
     defer std.heap.c_allocator.free(c_path);
 
     const blame_result = c.git_blame_file(&blame_obj, @ptrCast(git_repo.repo), c_path, &blame_opts);
@@ -205,7 +205,7 @@ pub fn blame(ctx: *gitweb.Context, writer: anytype) !void {
                 // Date
                 try writer.writeAll("<td class='blame-date'>");
                 if (sig != null) {
-                    try shared.formatAge(writer, @intCast(sig.*.when.time));
+                    try shared.formatAge(ctx.io, writer, @intCast(sig.*.when.time));
                 }
                 try writer.writeAll("</td>");
 

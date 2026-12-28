@@ -5,9 +5,7 @@ const shared = @import("shared.zig");
 const git = @import("../git.zig");
 const parsing = @import("../parsing.zig");
 
-const c = @cImport({
-    @cInclude("git2.h");
-});
+const c = git.c;
 
 pub fn refs(ctx: *gitweb.Context, writer: anytype) !void {
     const repo = ctx.repo orelse return error.NoRepo;

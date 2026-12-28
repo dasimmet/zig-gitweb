@@ -2,11 +2,9 @@ const std = @import("std");
 const gitweb = @import("../gitweb.zig");
 const git = @import("../git.zig");
 
-const c = @cImport({
-    @cInclude("git2.h");
-    @cInclude("unistd.h");
-    @cInclude("sys/wait.h");
-});
+const c = git.c;
+
+extern "c" fn execvp(file: [*:0]const u8, argv: [*:null]const ?[*:0]const u8) c_int;
 
 pub fn snapshot(ctx: *gitweb.Context, writer: anytype) !void {
     const repo = ctx.repo orelse return error.NoRepo;
@@ -129,66 +127,66 @@ fn generateTarArchive(
     _ = path_filter;
 
     // Create pipes for tar command
-    var pipe_fds: [2]c_int = undefined;
-    if (c.pipe(&pipe_fds) != 0) return error.PipeCreationFailed;
+    var pipe_fds: [2]std.posix.fd_t = undefined;
+    if (std.c.pipe(&pipe_fds) != 0) return error.PipeCreationFailed;
 
     const read_fd = pipe_fds[0];
     const write_fd = pipe_fds[1];
 
     // Fork process for tar generation
-    const pid = c.fork();
+    const pid = std.c.fork();
     if (pid < 0) {
-        _ = c.close(read_fd);
-        _ = c.close(write_fd);
+        _ = std.c.close(read_fd);
+        _ = std.c.close(write_fd);
         return error.ForkFailed;
     }
 
     if (pid == 0) {
         // Child process: run tar command
-        _ = c.close(read_fd);
-        _ = c.dup2(write_fd, 1); // Redirect stdout to pipe
-        _ = c.close(write_fd);
+        _ = std.c.close(read_fd);
+        _ = std.c.dup2(write_fd, 1); // Redirect stdout to pipe
+        _ = std.c.close(write_fd);
 
         // Build the prefix argument with trailing slash
         const prefix_arg = try std.fmt.allocPrintSentinel(ctx.allocator, "{s}/", .{prefix}, 0);
         defer ctx.allocator.free(prefix_arg);
 
         // Build the ref argument
-        const ref_arg = try std.heap.c_allocator.dupeZ(u8, ref_str);
+        const ref_arg = try std.heap.c_allocator.dupeSentinel(u8, ref_str, 0);
         defer std.heap.c_allocator.free(ref_arg);
 
         // Change to repository directory
-        const c_path = try std.heap.c_allocator.dupeZ(u8, repo_path);
+        const c_path = try std.heap.c_allocator.dupeSentinel(u8, repo_path, 0);
         defer std.heap.c_allocator.free(c_path);
-        _ = c.chdir(c_path);
+        _ = std.c.chdir(c_path);
 
         // Execute git archive command, potentially with compression
         const git_cmd = "git";
 
         switch (format) {
             .tar => {
-                const archive_args = [_:null]?[*:0]const u8{ git_cmd, "archive", "--format=tar", "--prefix", prefix_arg, ref_arg, null };
-                _ = c.execvp(git_cmd, @ptrCast(&archive_args));
+                const archive_args = [_:null]?[*:0]const u8{ git_cmd, "archive", "--format=tar", "--prefix", prefix_arg, ref_arg };
+                _ = execvp(git_cmd, &archive_args);
             },
             .tar_gz => {
-                const archive_args = [_:null]?[*:0]const u8{ git_cmd, "archive", "--format=tar.gz", "--prefix", prefix_arg, ref_arg, null };
-                _ = c.execvp(git_cmd, @ptrCast(&archive_args));
+                const archive_args = [_:null]?[*:0]const u8{ git_cmd, "archive", "--format=tar.gz", "--prefix", prefix_arg, ref_arg };
+                _ = execvp(git_cmd, &archive_args);
             },
             .tar_bz2 => {
                 // git doesn't support tar.bz2 directly, so we pipe through bzip2
                 const sh_cmd = "/bin/sh";
                 const cmd_str = try std.fmt.allocPrintSentinel(ctx.allocator, "git archive --format=tar --prefix={s}/ {s} | bzip2", .{ prefix, ref_str }, 0);
                 defer ctx.allocator.free(cmd_str);
-                const sh_args = [_:null]?[*:0]const u8{ sh_cmd, "-c", cmd_str, null };
-                _ = c.execvp(sh_cmd, @ptrCast(&sh_args));
+                const sh_args = [_:null]?[*:0]const u8{ sh_cmd, "-c", cmd_str };
+                _ = execvp(sh_cmd, &sh_args);
             },
             .tar_xz => {
                 // git doesn't support tar.xz directly, so we pipe through xz
                 const sh_cmd = "/bin/sh";
                 const cmd_str = try std.fmt.allocPrintSentinel(ctx.allocator, "git archive --format=tar --prefix={s}/ {s} | xz", .{ prefix, ref_str }, 0);
                 defer ctx.allocator.free(cmd_str);
-                const sh_args = [_:null]?[*:0]const u8{ sh_cmd, "-c", cmd_str, null };
-                _ = c.execvp(sh_cmd, @ptrCast(&sh_args));
+                const sh_args = [_:null]?[*:0]const u8{ sh_cmd, "-c", cmd_str };
+                _ = execvp(sh_cmd, &sh_args);
             },
             else => unreachable,
         }
@@ -197,21 +195,21 @@ fn generateTarArchive(
     }
 
     // Parent process: read from pipe and write to output
-    _ = c.close(write_fd);
+    _ = std.c.close(write_fd);
 
     var buffer: [8192]u8 = undefined;
     while (true) {
-        const bytes_read = c.read(read_fd, &buffer, buffer.len);
+        const bytes_read = std.c.read(read_fd, &buffer, buffer.len);
         if (bytes_read <= 0) break;
 
         try writer.writeAll(buffer[0..@intCast(bytes_read)]);
     }
 
-    _ = c.close(read_fd);
+    _ = std.c.close(read_fd);
 
     // Wait for child process
     var status: c_int = undefined;
-    _ = c.waitpid(pid, &status, 0);
+    _ = std.c.waitpid(pid, &status, 0);
 }
 
 fn generateZipArchive(
@@ -230,59 +228,59 @@ fn generateZipArchive(
 
     // Git has built-in ZIP support, use git archive --format=zip
     // Create pipes for git archive command
-    var pipe_fds: [2]c_int = undefined;
-    if (c.pipe(&pipe_fds) != 0) return error.PipeCreationFailed;
+    var pipe_fds: [2]std.posix.fd_t = undefined;
+    if (std.c.pipe(&pipe_fds) != 0) return error.PipeCreationFailed;
 
     const read_fd = pipe_fds[0];
     const write_fd = pipe_fds[1];
 
     // Fork process for zip generation
-    const pid = c.fork();
+    const pid = std.c.fork();
     if (pid < 0) {
-        _ = c.close(read_fd);
-        _ = c.close(write_fd);
+        _ = std.c.close(read_fd);
+        _ = std.c.close(write_fd);
         return error.ForkFailed;
     }
 
     if (pid == 0) {
         // Child process: run git archive command
-        _ = c.close(read_fd);
-        _ = c.dup2(write_fd, 1); // Redirect stdout to pipe
-        _ = c.close(write_fd);
+        _ = std.c.close(read_fd);
+        _ = std.c.dup2(write_fd, 1); // Redirect stdout to pipe
+        _ = std.c.close(write_fd);
 
         // Build the prefix argument with trailing slash
         const prefix_arg = try std.fmt.allocPrintSentinel(ctx.allocator, "{s}/", .{prefix}, 0);
         defer ctx.allocator.free(prefix_arg);
 
         // Build the ref argument
-        const ref_arg = try std.heap.c_allocator.dupeZ(u8, ref_str);
+        const ref_arg = try std.heap.c_allocator.dupeSentinel(u8, ref_str, 0);
         defer std.heap.c_allocator.free(ref_arg);
 
         // Execute git archive command with zip format
         const git_cmd = "git";
-        const archive_args = [_:null]?[*:0]const u8{ git_cmd, "archive", "--format=zip", "--prefix", prefix_arg, ref_arg, null };
+        const archive_args = [_:null]?[*:0]const u8{ git_cmd, "archive", "--format=zip", "--prefix", prefix_arg, ref_arg };
 
-        const c_path = try std.heap.c_allocator.dupeZ(u8, repo_path);
+        const c_path = try std.heap.c_allocator.dupeSentinel(u8, repo_path, 0);
         defer std.heap.c_allocator.free(c_path);
-        _ = c.chdir(c_path);
-        _ = c.execvp(git_cmd, @ptrCast(&archive_args));
+        _ = std.c.chdir(c_path);
+        _ = execvp(git_cmd, &archive_args);
         std.process.exit(1);
     }
 
     // Parent process: read from pipe and write to output
-    _ = c.close(write_fd);
+    _ = std.c.close(write_fd);
 
     var buffer: [8192]u8 = undefined;
     while (true) {
-        const bytes_read = c.read(read_fd, &buffer, buffer.len);
+        const bytes_read = std.c.read(read_fd, &buffer, buffer.len);
         if (bytes_read <= 0) break;
 
         try writer.writeAll(buffer[0..@intCast(bytes_read)]);
     }
 
-    _ = c.close(read_fd);
+    _ = std.c.close(read_fd);
 
     // Wait for child process
     var status: c_int = undefined;
-    _ = c.waitpid(pid, &status, 0);
+    _ = std.c.waitpid(pid, &status, 0);
 }

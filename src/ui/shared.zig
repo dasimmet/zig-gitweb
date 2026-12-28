@@ -2,8 +2,8 @@ const std = @import("std");
 const gitweb = @import("../gitweb.zig");
 const html = @import("../html.zig");
 
-pub fn formatAge(writer: anytype, timestamp: i64) !void {
-    const now = std.time.timestamp();
+pub fn formatAge(io: std.Io, writer: anytype, timestamp: i64) !void {
+    const now = std.Io.Clock.real.now(io).toSeconds();
     const diff = now - timestamp;
 
     if (diff < 0) {
@@ -296,7 +296,7 @@ pub fn writeCommitRow(ctx: *gitweb.Context, writer: anytype, commit: *git.Commit
 
     // Age column
     try writer.writeAll("<td class='age'>");
-    try formatAge(writer, commit.time);
+    try formatAge(ctx.io, writer, commit.time);
     try writer.writeAll("</td>\n");
 
     // Author column
@@ -378,7 +378,7 @@ pub fn writeBranchItem(ctx: *gitweb.Context, writer: anytype, info: BranchItemIn
 
     // Age
     try writer.print("<span class='{s}-age' data-timestamp='{d}'>", .{ css_prefix, info.timestamp });
-    try formatAge(writer, info.timestamp);
+    try formatAge(ctx.io, writer, info.timestamp);
     try writer.writeAll("</span>");
 
     try writer.writeAll("</div>\n"); // meta
@@ -429,7 +429,7 @@ pub fn writeTagItem(ctx: *gitweb.Context, writer: anytype, info: TagItemInfo, cs
 
     // Age
     try writer.print("<span class='{s}-age' data-timestamp='{d}'>", .{ css_prefix, info.timestamp });
-    try formatAge(writer, info.timestamp);
+    try formatAge(ctx.io, writer, info.timestamp);
     try writer.writeAll("</span>");
 
     // Download links
@@ -505,7 +505,7 @@ pub fn writeCommitItem(ctx: *gitweb.Context, writer: anytype, info: CommitItemIn
 
     // Age
     try writer.print("<span class='{s}-age' data-timestamp='{d}'>", .{ css_prefix, info.timestamp });
-    try formatAge(writer, info.timestamp);
+    try formatAge(ctx.io, writer, info.timestamp);
     try writer.writeAll("</span>");
 
     try writer.writeAll("</div>\n"); // meta
@@ -529,10 +529,7 @@ pub fn writeBreadcrumb(ctx: *gitweb.Context, writer: anytype, path: []const u8) 
     try writer.writeAll("'>root</a>");
 
     var iter = std.mem.tokenizeAny(u8, path, "/");
-    var accumulated = std.ArrayList(u8){
-        .items = &.{},
-        .capacity = 0,
-    };
+    var accumulated: std.ArrayList(u8) = .empty;
     defer accumulated.deinit(ctx.allocator);
 
     while (iter.next()) |segment| {

@@ -20,12 +20,12 @@ pub fn repolist(ctx: *gitweb.Context, writer: anytype) !void {
     if (ctx.cfg.scanpath) |scan_path| {
         // std.debug.print("repolist: Scanning path: {s}\n", .{scan_path});
 
-        var dir = std.fs.openDirAbsolute(scan_path, .{ .iterate = true }) catch {
+        var dir = std.Io.Dir.openDirAbsolute(ctx.io, scan_path, .{ .iterate = true }) catch {
             try writer.writeAll("<div class='repolist-empty'>Failed to open repository directory</div>\n");
             try writer.writeAll("</div>\n");
             return;
         };
-        defer dir.close();
+        defer dir.close(ctx.io);
 
         // Collect repositories
         var repos: std.ArrayList(RepoInfo) = .empty;
@@ -44,7 +44,7 @@ pub fn repolist(ctx: *gitweb.Context, writer: anytype) !void {
         var head_buf: [1024]u8 = undefined;
         var desc_buf: [1024]u8 = undefined;
 
-        while (try iter.next()) |entry| {
+        while (try iter.next(ctx.io)) |entry| {
             // Check if this is a git repository (either bare or .git directory)
 
             const is_git_repo = blk: {
@@ -60,7 +60,7 @@ pub fn repolist(ctx: *gitweb.Context, writer: anytype) !void {
                     break :blk false;
                 };
 
-                std.fs.accessAbsolute(head_path, .{}) catch {
+                std.Io.Dir.accessAbsolute(ctx.io, head_path, .{}) catch {
                     break :blk false;
                 };
                 break :blk true;
@@ -79,12 +79,14 @@ pub fn repolist(ctx: *gitweb.Context, writer: anytype) !void {
                 const desc_path = std.fmt.bufPrint(&desc_buf, "{s}/description", .{repo_path}) catch continue;
 
                 const description = blk: {
-                    const file = std.fs.openFileAbsolute(desc_path, .{}) catch {
+                    const file = std.Io.Dir.openFileAbsolute(ctx.io, desc_path, .{}) catch {
                         break :blk "";
                     };
-                    defer file.close();
+                    defer file.close(ctx.io);
 
-                    const content = file.readToEndAlloc(ctx.allocator, 1024) catch {
+                    var read_buf: [1024]u8 = undefined;
+                    var file_reader = file.reader(ctx.io, &read_buf);
+                    const content = file_reader.interface.allocRemaining(ctx.allocator, .limited(1024)) catch {
                         break :blk "";
                     };
 
@@ -173,7 +175,7 @@ pub fn repolist(ctx: *gitweb.Context, writer: anytype) !void {
             // Last activity
             if (repo.last_commit_time) |commit_time| {
                 try writer.writeAll("<span class='repo-activity'>\n");
-                try shared.formatAge(writer, commit_time);
+                try shared.formatAge(ctx.io, writer, commit_time);
                 try writer.writeAll("</span>\n");
             }
 

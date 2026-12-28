@@ -2,11 +2,9 @@ const std = @import("std");
 const gitweb = @import("../gitweb.zig");
 const git = @import("../git.zig");
 
-const c = @cImport({
-    @cInclude("git2.h");
-    @cInclude("unistd.h");
-    @cInclude("sys/wait.h");
-});
+const c = git.c;
+
+extern "c" fn execvp(file: [*:0]const u8, argv: [*:null]const ?[*:0]const u8) c_int;
 
 pub fn info(ctx: *gitweb.Context, writer: anytype) !void {
     const repo = ctx.repo orelse return error.NoRepo;
@@ -160,27 +158,27 @@ pub fn objects(ctx: *gitweb.Context, writer: anytype) !void {
     // For actual implementation, we need to spawn git-upload-pack process
     // and pipe the request/response through it
 
-    const pid = c.fork();
+    const pid = std.c.fork();
     if (pid < 0) {
         return error.ForkFailed;
     }
 
     if (pid == 0) {
         // Child process: execute git-upload-pack
-        const c_path = try std.heap.c_allocator.dupeZ(u8, repo.path);
+        const c_path = try std.heap.c_allocator.dupeSentinel(u8, repo.path, 0);
         defer std.heap.c_allocator.free(c_path);
-        _ = c.chdir(c_path);
+        _ = std.c.chdir(c_path);
 
         const git_cmd = "git-upload-pack";
         const args = [_:null]?[*:0]const u8{ git_cmd, "--stateless-rpc", "--advertise-refs", "." };
 
-        _ = c.execvp(git_cmd, @ptrCast(&args));
+        _ = execvp(git_cmd, &args);
         std.process.exit(1);
     }
 
     // Parent process: wait for child
     var status: c_int = undefined;
-    _ = c.waitpid(pid, &status, 0);
+    _ = std.c.waitpid(pid, &status, 0);
 
     // For now, return empty response
     try writer.writeAll("0000");

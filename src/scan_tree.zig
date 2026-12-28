@@ -14,17 +14,16 @@ pub const ScanOptions = struct {
 
 pub const RepoScanner = struct {
     allocator: std.mem.Allocator,
+    io: std.Io,
     repos: std.ArrayList(*gitweb.Repo),
     options: ScanOptions,
     visited_paths: std.StringHashMap(void),
 
-    pub fn init(allocator: std.mem.Allocator, options: ScanOptions) RepoScanner {
+    pub fn init(allocator: std.mem.Allocator, io: std.Io, options: ScanOptions) RepoScanner {
         return .{
             .allocator = allocator,
-            .repos = std.ArrayList(*gitweb.Repo){
-                .items = &.{},
-                .capacity = 0,
-            },
+            .io = io,
+            .repos = .empty,
             .options = options,
             .visited_paths = std.StringHashMap(void).init(allocator),
         };
@@ -42,7 +41,7 @@ pub const RepoScanner = struct {
         if (depth > self.options.max_depth) return;
 
         // Check if we've already visited this path
-        const abs_path = try std.fs.realpathAlloc(self.allocator, path);
+        const abs_path = try std.Io.Dir.realPathFileAbsoluteAlloc(self.io, path, self.allocator);
         defer self.allocator.free(abs_path);
 
         if (self.visited_paths.contains(abs_path)) return;
@@ -52,17 +51,17 @@ pub const RepoScanner = struct {
         if (try self.shouldExclude(abs_path)) return;
 
         // Check if this is a git repository
-        if (shared.isGitRepository(abs_path)) {
+        if (shared.isGitRepository(self.io, abs_path)) {
             try self.addRepository(abs_path);
             return; // Don't scan inside repositories
         }
 
         // Scan subdirectories
-        var dir = try std.fs.openDirAbsolute(abs_path, .{ .iterate = true });
-        defer dir.close();
+        var dir = try std.Io.Dir.openDirAbsolute(self.io, abs_path, .{ .iterate = true });
+        defer dir.close(self.io);
 
         var iter = dir.iterate();
-        while (try iter.next()) |entry| {
+        while (try iter.next(self.io)) |entry| {
             // Skip hidden directories unless configured to include them
             if (entry.name[0] == '.' and !self.options.include_hidden) {
                 continue;
@@ -74,7 +73,7 @@ pub const RepoScanner = struct {
             defer self.allocator.free(child_path);
 
             // Check if it's a symlink and whether we should follow it
-            const stat = std.fs.statAbsolute(child_path) catch continue;
+            const stat = std.Io.Dir.cwd().statFile(self.io, child_path, .{}) catch continue;
             if (stat.kind == .sym_link and !self.options.follow_symlinks) {
                 continue;
             }
@@ -85,10 +84,12 @@ pub const RepoScanner = struct {
     }
 
     pub fn scanProjectList(self: *RepoScanner, list_file: []const u8) !void {
-        const file = try std.fs.openFileAbsolute(list_file, .{});
-        defer file.close();
+        const file = try std.Io.Dir.openFileAbsolute(self.io, list_file, .{});
+        defer file.close(self.io);
 
-        const content = try file.readToEndAlloc(self.allocator, std.math.maxInt(usize));
+        var read_buf: [4096]u8 = undefined;
+        var file_reader = file.reader(self.io, &read_buf);
+        const content = try file_reader.interface.allocRemaining(self.allocator, .unlimited);
         defer self.allocator.free(content);
 
         var lines = std.mem.tokenizeAny(u8, content, "\n\r");
@@ -104,10 +105,10 @@ pub const RepoScanner = struct {
             const abs_path = if (repo_path[0] == '/')
                 try self.allocator.dupe(u8, repo_path)
             else
-                try std.fs.realpathAlloc(self.allocator, repo_path);
+                try std.Io.Dir.cwd().realPathFileAlloc(self.io, repo_path, self.allocator);
             defer self.allocator.free(abs_path);
 
-            if (shared.isGitRepository(abs_path)) {
+            if (shared.isGitRepository(self.io, abs_path)) {
                 const repo = try self.addRepository(abs_path);
                 if (owner.len > 0 and repo != null) {
                     repo.?.owner = try self.allocator.dupe(u8, owner);
@@ -127,7 +128,7 @@ pub const RepoScanner = struct {
             const export_file = try std.fmt.allocPrint(self.allocator, "{s}/{s}", .{ path, export_flag });
             defer self.allocator.free(export_file);
 
-            if (!shared.fileExists(export_file)) {
+            if (!shared.fileExists(self.io, export_file)) {
                 return true; // Exclude if export flag doesn't exist
             }
         }
@@ -143,7 +144,7 @@ pub const RepoScanner = struct {
             }
         }
 
-        const repo_info = try shared.getRepoInfo(self.allocator, path);
+        const repo_info = try shared.getRepoInfo(self.io, self.allocator, path);
 
         const repo = try gitweb.Repo.init(self.allocator);
         repo.path = try self.allocator.dupe(u8, path);
@@ -169,10 +170,12 @@ pub const RepoScanner = struct {
         const cgitrc_path = try std.fmt.allocPrint(self.allocator, "{s}/cgitrc", .{repo_path});
         defer self.allocator.free(cgitrc_path);
 
-        if (std.fs.openFileAbsolute(cgitrc_path, .{})) |file| {
-            defer file.close();
+        if (std.Io.Dir.openFileAbsolute(self.io, cgitrc_path, .{})) |file| {
+            defer file.close(self.io);
 
-            const content = file.readToEndAlloc(self.allocator, 4096) catch return;
+            var read_buf: [4096]u8 = undefined;
+            var file_reader = file.reader(self.io, &read_buf);
+            const content = file_reader.interface.allocRemaining(self.allocator, .limited(4096)) catch return;
             defer self.allocator.free(content);
 
             var lines = std.mem.tokenizeAny(u8, content, "\n\r");
@@ -211,16 +214,18 @@ pub const RepoScanner = struct {
     }
 
     fn readGitConfig(self: *RepoScanner, repo: *gitweb.Repo, repo_path: []const u8) !void {
-        const config_path = if (shared.isDirectory(try std.fmt.allocPrint(self.allocator, "{s}/.git", .{repo_path})))
+        const config_path = if (shared.isDirectory(self.io, try std.fmt.allocPrint(self.allocator, "{s}/.git", .{repo_path})))
             try std.fmt.allocPrint(self.allocator, "{s}/.git/config", .{repo_path})
         else
             try std.fmt.allocPrint(self.allocator, "{s}/config", .{repo_path});
         defer self.allocator.free(config_path);
 
-        const file = std.fs.openFileAbsolute(config_path, .{}) catch return;
-        defer file.close();
+        const file = std.Io.Dir.openFileAbsolute(self.io, config_path, .{}) catch return;
+        defer file.close(self.io);
 
-        const content = file.readToEndAlloc(self.allocator, 65536) catch return;
+        var read_buf: [4096]u8 = undefined;
+        var file_reader = file.reader(self.io, &read_buf);
+        const content = file_reader.interface.allocRemaining(self.allocator, .limited(65536)) catch return;
         defer self.allocator.free(content);
 
         const config = parsing.parseGitConfig(content, self.allocator) catch return;
@@ -281,10 +286,7 @@ pub const RepoScanner = struct {
     }
 
     pub fn filterRepos(self: *RepoScanner, filter_fn: *const fn (repo: *gitweb.Repo) bool) !std.ArrayList(*gitweb.Repo) {
-        var filtered = std.ArrayList(*gitweb.Repo){
-            .items = &.{},
-            .capacity = 0,
-        };
+        var filtered: std.ArrayList(*gitweb.Repo) = .empty;
 
         for (self.repos.items) |repo| {
             if (filter_fn(repo)) {

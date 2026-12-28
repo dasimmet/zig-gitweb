@@ -30,21 +30,23 @@ pub const CacheStats = struct {
 /// Enhanced cache implementation with size management and advanced features
 pub const Cache = struct {
     allocator: std.mem.Allocator,
+    io: std.Io,
     root_path: []const u8,
     max_size: usize,
     stats: CacheStats,
-    mutex: std.Thread.Mutex,
+    mutex: std.Io.Mutex,
 
-    pub fn init(allocator: std.mem.Allocator, root_path: []const u8, max_size: usize) !Cache {
+    pub fn init(allocator: std.mem.Allocator, io: std.Io, root_path: []const u8, max_size: usize) !Cache {
         // Ensure cache directory exists
-        try std.fs.makeDirAbsolute(root_path);
+        try std.Io.Dir.createDirAbsolute(io, root_path, .default_dir);
 
         return Cache{
             .allocator = allocator,
+            .io = io,
             .root_path = root_path,
             .max_size = max_size,
             .stats = .{},
-            .mutex = .{},
+            .mutex = .init,
         };
     }
 
@@ -57,26 +59,29 @@ pub const Cache = struct {
         defer self.allocator.free(cache_path);
 
         // Try to open cache file
-        const file = std.fs.openFileAbsolute(cache_path, .{}) catch {
-            self.mutex.lock();
+        const file = std.Io.Dir.openFileAbsolute(self.io, cache_path, .{}) catch {
+            self.mutex.lockUncancelable(self.io);
             self.stats.misses += 1;
-            self.mutex.unlock();
+            self.mutex.unlock(self.io);
             return false;
         };
-        defer file.close();
+        defer file.close(self.io);
 
-        // Read metadata
-        const metadata = try self.readMetadata(file);
+        // Read metadata and remaining content from the same reader
+        var read_buf: [4096]u8 = undefined;
+        var file_reader = file.reader(self.io, &read_buf);
+        var metadata: CacheMetadata = undefined;
+        file_reader.interface.readSliceAll(std.mem.asBytes(&metadata)) catch return error.InvalidCacheEntry;
 
         // Check expiration
-        const now = std.time.timestamp();
+        const now = std.Io.Clock.real.now(self.io).toSeconds();
         if (metadata.expires > 0 and now > metadata.expires) {
-            self.mutex.lock();
+            self.mutex.lockUncancelable(self.io);
             self.stats.expired += 1;
-            self.mutex.unlock();
+            self.mutex.unlock(self.io);
 
             // Delete expired entry
-            try std.fs.deleteFileAbsolute(cache_path);
+            try std.Io.Dir.deleteFileAbsolute(self.io, cache_path);
             return false;
         }
 
@@ -84,14 +89,14 @@ pub const Cache = struct {
         try self.setHttpHeaders(ctx, metadata, writer);
 
         // Read and serve content
-        const content = try file.readToEndAlloc(self.allocator, std.math.maxInt(usize));
+        const content = try file_reader.interface.allocRemaining(self.allocator, .unlimited);
         defer self.allocator.free(content);
 
         try writer.writeAll(content);
 
-        self.mutex.lock();
+        self.mutex.lockUncancelable(self.io);
         self.stats.hits += 1;
-        self.mutex.unlock();
+        self.mutex.unlock(self.io);
 
         return true;
     }
@@ -116,7 +121,7 @@ pub const Cache = struct {
         defer self.allocator.free(cache_path);
 
         // Create metadata
-        const now = std.time.timestamp();
+        const now = std.Io.Clock.real.now(self.io).toSeconds();
         const ttl = self.getTtl(ctx);
         const metadata = CacheMetadata{
             .created = now,
@@ -127,7 +132,7 @@ pub const Cache = struct {
         };
 
         // Use lock for atomic write
-        var lock = try CacheLock.init(self.allocator, cache_path);
+        var lock = try CacheLock.init(self.allocator, self.io, cache_path);
         defer lock.deinit();
 
         const max_wait = if (ctx.cfg.cache_max_create_time > 0)
@@ -142,61 +147,61 @@ pub const Cache = struct {
         const tmp_path = try std.fmt.allocPrint(self.allocator, "{s}.tmp", .{cache_path});
         defer self.allocator.free(tmp_path);
 
-        const file = try std.fs.createFileAbsolute(tmp_path, .{});
-        defer file.close();
+        const file = try std.Io.Dir.createFileAbsolute(self.io, tmp_path, .{});
+        defer file.close(self.io);
 
         // Write metadata and content
         try self.writeMetadata(file, metadata);
-        try file.writeAll(content);
+        try file.writeStreamingAll(self.io, content);
 
         // Atomic rename
-        try std.fs.renameAbsolute(tmp_path, cache_path);
+        try std.Io.Dir.renameAbsolute(tmp_path, cache_path, self.io);
 
-        self.mutex.lock();
+        self.mutex.lockUncancelable(self.io);
         self.stats.entry_count += 1;
         self.stats.size_bytes += content.len;
-        self.mutex.unlock();
+        self.mutex.unlock(self.io);
     }
 
     /// Clear entire cache
     pub fn clear(self: *Cache) !void {
-        var dir = try std.fs.openDirAbsolute(self.root_path, .{ .iterate = true });
-        defer dir.close();
+        var dir = try std.Io.Dir.openDirAbsolute(self.io, self.root_path, .{ .iterate = true });
+        defer dir.close(self.io);
 
         var iter = dir.iterate();
-        while (try iter.next()) |entry| {
+        while (try iter.next(self.io)) |entry| {
             if (entry.kind == .file) {
-                try dir.deleteFile(entry.name);
+                try dir.deleteFile(self.io, entry.name);
             }
         }
 
-        self.mutex.lock();
+        self.mutex.lockUncancelable(self.io);
         self.stats = .{};
-        self.mutex.unlock();
+        self.mutex.unlock(self.io);
     }
 
     /// Invalidate cache entries matching a pattern
     pub fn invalidate(self: *Cache, pattern: []const u8) !void {
-        var dir = try std.fs.openDirAbsolute(self.root_path, .{ .iterate = true });
-        defer dir.close();
+        var dir = try std.Io.Dir.openDirAbsolute(self.io, self.root_path, .{ .iterate = true });
+        defer dir.close(self.io);
 
         var count: u64 = 0;
         var iter = dir.iterate();
-        while (try iter.next()) |entry| {
+        while (try iter.next(self.io)) |entry| {
             if (entry.kind == .file and std.mem.indexOf(u8, entry.name, pattern) != null) {
-                try dir.deleteFile(entry.name);
+                try dir.deleteFile(self.io, entry.name);
                 count += 1;
             }
         }
 
-        self.mutex.lock();
+        self.mutex.lockUncancelable(self.io);
         if (count > 0) {
             self.stats.entry_count = if (self.stats.entry_count > count)
                 self.stats.entry_count - count
             else
                 0;
         }
-        self.mutex.unlock();
+        self.mutex.unlock(self.io);
     }
 
     // Private methods
@@ -339,16 +344,15 @@ pub const Cache = struct {
         return result;
     }
 
-    fn writeMetadata(self: *Cache, file: std.fs.File, metadata: CacheMetadata) !void {
-        _ = self;
+    fn writeMetadata(self: *Cache, file: std.Io.File, metadata: CacheMetadata) !void {
         // Write as binary struct
-        try file.writeAll(std.mem.asBytes(&metadata));
+        try file.writeStreamingAll(self.io, std.mem.asBytes(&metadata));
     }
 
-    fn readMetadata(self: *Cache, file: std.fs.File) !CacheMetadata {
-        _ = self;
+    fn readMetadata(self: *Cache, file: std.Io.File) !CacheMetadata {
         var metadata: CacheMetadata = undefined;
-        const bytes = try file.read(std.mem.asBytes(&metadata));
+        const bufs = [_][]u8{std.mem.asBytes(&metadata)};
+        const bytes = try file.readStreaming(self.io, &bufs);
         if (bytes != @sizeOf(CacheMetadata)) {
             return error.InvalidCacheEntry;
         }
@@ -374,7 +378,7 @@ pub const Cache = struct {
         if (metadata.is_static) {
             ctx.page.cache_control = "public, max-age=31536000, immutable"; // 1 year for static
         } else if (metadata.expires > 0) {
-            const now = std.time.timestamp();
+            const now = std.Io.Clock.real.now(self.io).toSeconds();
             const max_age = if (metadata.expires > now) metadata.expires - now else 0;
             const cache_control = try std.fmt.allocPrint(self.allocator, "public, max-age={d}", .{max_age});
             ctx.page.cache_control = cache_control;
@@ -383,17 +387,17 @@ pub const Cache = struct {
 
     fn calculateSize(self: *Cache) !u64 {
         var total: u64 = 0;
-        var dir = try std.fs.openDirAbsolute(self.root_path, .{ .iterate = true });
-        defer dir.close();
+        var dir = try std.Io.Dir.openDirAbsolute(self.io, self.root_path, .{ .iterate = true });
+        defer dir.close(self.io);
 
         var walker = try dir.walk(self.allocator);
         defer walker.deinit();
 
-        while (try walker.next()) |entry| {
+        while (try walker.next(self.io)) |entry| {
             if (entry.kind == .file) {
-                const file = try dir.openFile(entry.path, .{});
-                defer file.close();
-                const stat = try file.stat();
+                const file = try dir.openFile(self.io, entry.path, .{});
+                defer file.close(self.io);
+                const stat = try file.stat(self.io);
                 total += stat.size;
             }
         }
@@ -406,20 +410,20 @@ pub const Cache = struct {
         var oldest_time: i64 = std.math.maxInt(i64);
         var oldest_path: ?[]const u8 = null;
 
-        var dir = try std.fs.openDirAbsolute(self.root_path, .{ .iterate = true });
-        defer dir.close();
+        var dir = try std.Io.Dir.openDirAbsolute(self.io, self.root_path, .{ .iterate = true });
+        defer dir.close(self.io);
 
         var walker = try dir.walk(self.allocator);
         defer walker.deinit();
 
-        while (try walker.next()) |entry| {
+        while (try walker.next(self.io)) |entry| {
             if (entry.kind == .file) {
-                const file = try dir.openFile(entry.path, .{});
-                defer file.close();
-                const stat = try file.stat();
+                const file = try dir.openFile(self.io, entry.path, .{});
+                defer file.close(self.io);
+                const stat = try file.stat(self.io);
 
                 // Use access time if available, otherwise modification time
-                const time: i64 = @intCast(stat.atime);
+                const time: i64 = (stat.atime orelse stat.mtime).toSeconds();
                 if (time < oldest_time) {
                     oldest_time = time;
                     if (oldest_path) |p| self.allocator.free(p);
@@ -430,13 +434,13 @@ pub const Cache = struct {
 
         if (oldest_path) |path| {
             defer self.allocator.free(path);
-            try dir.deleteFile(path);
+            try dir.deleteFile(self.io, path);
 
-            self.mutex.lock();
+            self.mutex.lockUncancelable(self.io);
             if (self.stats.entry_count > 0) {
                 self.stats.entry_count -= 1;
             }
-            self.mutex.unlock();
+            self.mutex.unlock(self.io);
         }
     }
 };
@@ -444,13 +448,15 @@ pub const Cache = struct {
 /// Cache lock for concurrent access control
 pub const CacheLock = struct {
     allocator: std.mem.Allocator,
+    io: std.Io,
     lock_path: []const u8,
     locked: bool,
 
-    pub fn init(allocator: std.mem.Allocator, cache_path: []const u8) !CacheLock {
+    pub fn init(allocator: std.mem.Allocator, io: std.Io, cache_path: []const u8) !CacheLock {
         const lock_path = try std.fmt.allocPrint(allocator, "{s}.lock", .{cache_path});
         return CacheLock{
             .allocator = allocator,
+            .io = io,
             .lock_path = lock_path,
             .locked = false,
         };
@@ -460,32 +466,32 @@ pub const CacheLock = struct {
         var attempts: u32 = 0;
         while (attempts < max_attempts) : (attempts += 1) {
             // Try to create lock file exclusively
-            const file = std.fs.createFileAbsolute(self.lock_path, .{ .exclusive = true }) catch |err| {
+            const file = std.Io.Dir.createFileAbsolute(self.io, self.lock_path, .{ .exclusive = true }) catch |err| {
                 if (err == error.PathAlreadyExists) {
                     // Check if lock is stale (older than 60 seconds)
-                    if (std.fs.openFileAbsolute(self.lock_path, .{})) |lock_file| {
-                        defer lock_file.close();
-                        const stat = lock_file.stat() catch {
-                            std.Thread.sleep(100 * std.time.ns_per_ms);
+                    if (std.Io.Dir.openFileAbsolute(self.io, self.lock_path, .{})) |lock_file| {
+                        defer lock_file.close(self.io);
+                        const stat = lock_file.stat(self.io) catch {
+                            self.io.sleep(.fromMilliseconds(100), .awake) catch {};
                             continue;
                         };
-                        const now = std.time.timestamp();
-                        if (now - stat.mtime > 60) {
+                        const now = std.Io.Clock.real.now(self.io).toSeconds();
+                        if (now - stat.mtime.toSeconds() > 60) {
                             // Stale lock, try to remove it
-                            std.fs.deleteFileAbsolute(self.lock_path) catch {};
+                            std.Io.Dir.deleteFileAbsolute(self.io, self.lock_path) catch {};
                             continue;
                         }
                     } else |_| {}
 
                     // Lock is held by another process
-                    std.Thread.sleep(100 * std.time.ns_per_ms); // Sleep 100ms
+                    self.io.sleep(.fromMilliseconds(100), .awake) catch {}; // Sleep 100ms
                     continue;
                 }
                 return err;
             };
 
             // Close lock file
-            file.close();
+            file.close(self.io);
 
             self.locked = true;
             return;
@@ -495,7 +501,7 @@ pub const CacheLock = struct {
 
     pub fn release(self: *CacheLock) void {
         if (self.locked) {
-            std.fs.deleteFileAbsolute(self.lock_path) catch {};
+            std.Io.Dir.deleteFileAbsolute(self.io, self.lock_path) catch {};
             self.locked = false;
         }
     }
@@ -510,20 +516,20 @@ pub const CacheLock = struct {
 pub fn tryServeFromCache(ctx: *gitweb.Context, writer: anytype) !bool {
     if (!ctx.cfg.cache_enabled) return false;
 
-    var cache = try Cache.init(ctx.allocator, ctx.cfg.cache_root, ctx.cfg.cache_size);
+    var cache = try Cache.init(ctx.allocator, ctx.io, ctx.cfg.cache_root, ctx.cfg.cache_size);
     return try cache.get(ctx, writer);
 }
 
 pub fn updateCache(ctx: *gitweb.Context, content: []const u8) !void {
     if (!ctx.cfg.cache_enabled) return;
 
-    var cache = try Cache.init(ctx.allocator, ctx.cfg.cache_root, ctx.cfg.cache_size);
+    var cache = try Cache.init(ctx.allocator, ctx.io, ctx.cfg.cache_root, ctx.cfg.cache_size);
     try cache.put(ctx, content);
 }
 
 /// Get cache statistics for monitoring
-pub fn getCacheStats(allocator: std.mem.Allocator, cache_root: []const u8) !CacheStats {
-    const cache = try Cache.init(allocator, cache_root, 0);
+pub fn getCacheStats(allocator: std.mem.Allocator, io: std.Io, cache_root: []const u8) !CacheStats {
+    const cache = try Cache.init(allocator, io, cache_root, 0);
     return cache.stats;
 }
 
@@ -549,7 +555,7 @@ test CacheStats {
 
 test "TTL calculation" {
     // Test that each content type has appropriate TTL
-    var ctx = try gitweb.Context.init(testing.allocator);
+    var ctx = try gitweb.Context.init(testing.allocator, testing.io);
     defer ctx.deinit();
 
     // Simulate different commands and check TTL would be reasonable
@@ -567,13 +573,13 @@ test "TTL calculation" {
 }
 
 /// Clear all cache entries
-pub fn clearCache(allocator: std.mem.Allocator, cache_root: []const u8) !void {
-    var cache = try Cache.init(allocator, cache_root, 0);
+pub fn clearCache(allocator: std.mem.Allocator, io: std.Io, cache_root: []const u8) !void {
+    var cache = try Cache.init(allocator, io, cache_root, 0);
     try cache.clear();
 }
 
 /// Invalidate cache entries matching a pattern
-pub fn invalidateCache(allocator: std.mem.Allocator, cache_root: []const u8, pattern: []const u8) !void {
-    var cache = try Cache.init(allocator, cache_root, 0);
+pub fn invalidateCache(allocator: std.mem.Allocator, io: std.Io, cache_root: []const u8, pattern: []const u8) !void {
+    var cache = try Cache.init(allocator, io, cache_root, 0);
     try cache.invalidate(pattern);
 }

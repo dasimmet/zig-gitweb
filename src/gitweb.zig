@@ -82,10 +82,7 @@ pub const Repo = struct {
         repo.homepage = null;
         repo.defbranch = "master";
         repo.module_link = null;
-        repo.readme = std.ArrayList([]const u8){
-            .items = &.{},
-            .capacity = 0,
-        };
+        repo.readme = .empty;
         repo.section = null;
         repo.clone_url = null;
         repo.logo = null;
@@ -217,25 +214,38 @@ pub const Config = struct {
 
 pub const Context = struct {
     allocator: std.mem.Allocator,
+    io: std.Io,
+    environ_map: ?*const std.process.Environ.Map = null,
     cfg: Config,
     repo: ?*Repo,
     page: Page,
     cmd: []const u8,
     query: Query,
     env: Environment,
-    start_time: i128,
+    start_time: i96,
 
-    pub fn init(allocator: std.mem.Allocator) !Context {
+    pub fn init(allocator: std.mem.Allocator, io: std.Io) !Context {
         return Context{
             .allocator = allocator,
+            .io = io,
             .cfg = try initDefaultConfig(allocator),
             .repo = null,
             .page = Page{},
             .cmd = "",
             .query = Query.init(allocator),
             .env = Environment{},
-            .start_time = std.time.nanoTimestamp(),
+            .start_time = std.Io.Clock.awake.now(io).toNanoseconds(),
         };
+    }
+
+    pub fn getEnv(self: *const Context, key: []const u8) ?[]const u8 {
+        if (self.environ_map) |env_map| {
+            return env_map.get(key);
+        }
+        const key_z = self.allocator.dupeSentinel(u8, key, 0) catch return null;
+        defer self.allocator.free(key_z);
+        const val = std.c.getenv(key_z) orelse return null;
+        return std.mem.span(val);
     }
 
     pub fn deinit(self: *Context) void {
@@ -308,44 +318,36 @@ pub const Context = struct {
             // std.debug.print("Checking path: {s}\n", .{path_without_git});
 
             // Check which path exists
-            if (std.fs.accessAbsolute(path_with_git, .{})) |_| {
-                // std.debug.print("Found repository at: {s}\n", .{path_with_git});
+            if (std.Io.Dir.accessAbsolute(self.io, path_with_git, .{})) |_| {
                 repo_path = try self.allocator.dupe(u8, path_with_git);
             } else |_| {
-                if (std.fs.accessAbsolute(path_without_git, .{})) |_| {
-                    // std.debug.print("Found repository at: {s}\n", .{path_without_git});
+                if (std.Io.Dir.accessAbsolute(self.io, path_without_git, .{})) |_| {
                     repo_path = try self.allocator.dupe(u8, path_without_git);
                 } else |_| {
-                    // std.debug.print("Repository not found under scan-path\n", .{});
-                    // Repository not found under scan-path
                     return error.RepositoryNotFound;
                 }
             }
         } else {
-            // std.debug.print("No scan-path configured, using default\n", .{});
             // No scan-path configured, fall back to default
-            // This maintains backward compatibility
-            const home = std.process.getEnvVarOwned(self.allocator, "HOME") catch "/home";
-            defer self.allocator.free(home);
-
+            const home = self.getEnv("HOME") orelse "/home";
             repo_path = try std.fmt.allocPrint(self.allocator, "{s}/git/{s}.git", .{ home, repo_name });
-            // std.debug.print("Using default path: {s}\n", .{repo_path});
         }
 
         self.repo.?.path = repo_path;
-        // std.debug.print("Repository path set to: {s}\n", .{repo_path});
 
         // Load repository description
         const desc_path = try std.fmt.allocPrint(self.allocator, "{s}/description", .{repo_path});
         defer self.allocator.free(desc_path);
 
         const desc = blk: {
-            const file = std.fs.openFileAbsolute(desc_path, .{}) catch {
+            const file = std.Io.Dir.openFileAbsolute(self.io, desc_path, .{}) catch {
                 break :blk "";
             };
-            defer file.close();
+            defer file.close(self.io);
 
-            const content = file.readToEndAlloc(self.allocator, 1024) catch {
+            var read_buf: [1024]u8 = undefined;
+            var file_reader = file.reader(self.io, &read_buf);
+            const content = file_reader.interface.allocRemaining(self.allocator, .limited(1024)) catch {
                 break :blk "";
             };
 

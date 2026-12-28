@@ -305,7 +305,7 @@ pub fn log(ctx: *gitweb.Context, writer: anytype) !void {
 
         // Age
         try writer.print("<span class='log-age' data-timestamp='{d}'>", .{commit_time});
-        try shared.formatAge(writer, commit_time);
+        try shared.formatAge(ctx.io, writer, commit_time);
         try writer.writeAll("</span>");
 
         // File/line statistics - only compute if explicitly requested
@@ -373,7 +373,7 @@ fn commitTouchesPath(repo: *git.Repository, commit: *git.Commit, path: []const u
 
         // Use git_tree_entry_bypath for direct lookup
         var path_buf: [1024]u8 = undefined;
-        const c_path = try std.fmt.bufPrintZ(&path_buf, "{s}", .{path});
+        const c_path = try std.fmt.bufPrintSentinel(&path_buf, "{s}", .{path}, 0);
 
         var entry: ?*c.git_tree_entry = null;
         const result = c.git_tree_entry_bypath(&entry, commit_tree.tree, c_path);
@@ -388,7 +388,7 @@ fn commitTouchesPath(repo: *git.Repository, commit: *git.Commit, path: []const u
 
     // Set up pathspec for the path
     var path_buf: [1024]u8 = undefined;
-    const c_path = try std.fmt.bufPrintZ(&path_buf, "{s}", .{path});
+    const c_path = try std.fmt.bufPrintSentinel(&path_buf, "{s}", .{path}, 0);
 
     const pathspec_array: c.git_strarray = .{
         .strings = @constCast(&[_][*c]u8{c_path.ptr}),

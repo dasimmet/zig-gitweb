@@ -16,10 +16,7 @@ pub const ConfigParser = struct {
         return .{
             .allocator = allocator,
             .callbacks = std.StringHashMap(*const fn (ctx: *gitweb.Context, key: []const u8, value: []const u8) anyerror!void).init(allocator),
-            .includes = std.ArrayList([]const u8){
-                .items = &.{},
-                .capacity = 0,
-            },
+            .includes = .empty,
             .macros = std.StringHashMap([]const u8).init(allocator),
             .current_section = null,
             .current_repo = null,
@@ -42,17 +39,19 @@ pub const ConfigParser = struct {
         self.file_path = path;
         self.line_number = 0;
 
-        const file = try std.fs.openFileAbsolute(path, .{});
-        defer file.close();
+        const file = try std.Io.Dir.openFileAbsolute(ctx.io, path, .{});
+        defer file.close(ctx.io);
 
-        const content = try file.readToEndAlloc(self.allocator, std.math.maxInt(usize));
+        var read_buf: [4096]u8 = undefined;
+        var file_reader = file.reader(ctx.io, &read_buf);
+        const content = try file_reader.interface.allocRemaining(self.allocator, .unlimited);
         defer self.allocator.free(content);
 
         try self.parseContent(ctx, content);
     }
 
     pub fn parseContent(self: *ConfigParser, ctx: *gitweb.Context, content: []const u8) !void {
-        var lines = std.mem.split(u8, content, "\n");
+        var lines = std.mem.splitScalar(u8, content, '\n');
 
         while (lines.next()) |line| {
             self.line_number += 1;
@@ -159,10 +158,7 @@ pub const ConfigParser = struct {
     }
 
     fn expandMacros(self: *ConfigParser, value: []const u8) ![]const u8 {
-        var result = std.ArrayList(u8){
-            .items = &.{},
-            .capacity = 0,
-        };
+        var result: std.ArrayList(u8) = .empty;
         defer result.deinit(self.allocator);
 
         var i: usize = 0;
@@ -181,10 +177,14 @@ pub const ConfigParser = struct {
                     // Try to find macro definition
                     if (self.macros.get(macro_name)) |macro_value| {
                         try result.appendSlice(self.allocator, macro_value);
-                    } else if (std.process.getEnvVarOwned(self.allocator, macro_name)) |env_value| {
-                        defer self.allocator.free(env_value);
-                        try result.appendSlice(self.allocator, env_value);
-                    } else |_| {
+                    } else if (self.allocator.dupeSentinel(u8, macro_name, 0) catch null) |name_z| {
+                        defer self.allocator.free(name_z);
+                        if (std.c.getenv(name_z)) |env_value| {
+                            try result.appendSlice(self.allocator, std.mem.span(env_value));
+                        } else {
+                            try result.appendSlice(self.allocator, value[i .. end + 1]);
+                        }
+                    } else {
                         // Keep the original text if macro not found
                         try result.appendSlice(self.allocator, value[i .. end + 1]);
                     }
@@ -319,7 +319,7 @@ test "parseLine sections" {
     var parser = ConfigParser.init(allocator);
     defer parser.deinit();
 
-    var ctx = try gitweb.Context.init(allocator);
+    var ctx = try gitweb.Context.init(allocator, testing.io);
     defer ctx.deinit();
 
     // Test section parsing
@@ -337,7 +337,7 @@ test "keyValue parsing" {
     var parser = ConfigParser.init(allocator);
     defer parser.deinit();
 
-    var ctx = try gitweb.Context.init(allocator);
+    var ctx = try gitweb.Context.init(allocator, testing.io);
     defer ctx.deinit();
 
     // Test callback registration
@@ -359,7 +359,7 @@ test parseContent {
     var parser = ConfigParser.init(allocator);
     defer parser.deinit();
 
-    var ctx = try gitweb.Context.init(allocator);
+    var ctx = try gitweb.Context.init(allocator, testing.io);
     defer ctx.deinit();
 
     const config =
