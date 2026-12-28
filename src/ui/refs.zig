@@ -37,7 +37,7 @@ fn showBranches(ctx: *gitweb.Context, repo: *git.Repository, writer: anytype) !v
         name: []const u8,
         branch_type: c.git_branch_t,
         is_head: bool,
-        oid_str: [40]u8,
+        oid_str: git.OidHex,
         author_name: []const u8,
         message: []const u8,
         timestamp: i64,
@@ -91,14 +91,11 @@ fn showBranches(ctx: *gitweb.Context, repo: *git.Repository, writer: anytype) !v
         const is_head = has_head and branch_type == c.GIT_BRANCH_LOCAL and
             c.git_reference_cmp(ref, head_ref) == 0;
 
-        var oid_buf: [40]u8 = undefined;
-        @memcpy(&oid_buf, oid_str[0..40]);
-
         try branches.append(ctx.allocator, BranchInfo{
             .name = try ctx.allocator.dupe(u8, std.mem.span(branch_name)),
             .branch_type = branch_type,
             .is_head = is_head,
-            .oid_str = oid_buf,
+            .oid_str = oid_str,
             .author_name = try ctx.allocator.dupe(u8, std.mem.span(author.name)),
             .message = try ctx.allocator.dupe(u8, commit.summary()),
             .timestamp = commit_time,
@@ -251,8 +248,6 @@ fn showTags(ctx: *gitweb.Context, repo: *git.Repository, writer: anytype) !void 
     for (tags.items) |tag| {
         // Get OID string for the tag
         const oid_str = try git.oidToString(@ptrCast(&tag.target_oid));
-        var oid_buf: [40]u8 = undefined;
-        @memcpy(&oid_buf, oid_str[0..40]);
 
         // Determine the author name
         const author_name = if (tag.tag_obj != null and tag.tagger_name.len > 0)
@@ -276,7 +271,7 @@ fn showTags(ctx: *gitweb.Context, repo: *git.Repository, writer: anytype) !void 
 
         try shared.writeTagItem(ctx, writer, shared.TagItemInfo{
             .name = tag.name,
-            .oid_str = oid_buf,
+            .oid_str = oid_str,
             .author_name = author_name,
             .message = tag.commit_message,
             .timestamp = if (tag.tagger_time > 0) tag.tagger_time else 0,

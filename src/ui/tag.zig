@@ -59,14 +59,14 @@ pub fn tag(ctx: *gitweb.Context, writer: anytype) !void {
         // Tag object ID
         const tag_oid_str = try git.oidToString(oid);
         try writer.writeAll("<tr><th>Tag ID</th><td>");
-        try writer.print("{s}", .{tag_oid_str});
+        try writer.print("{s}", .{tag_oid_str.slice()});
         try writer.writeAll("</td></tr>\n");
 
         // Target commit
         const target_oid = c.git_tag_target_id(tag_obj);
         const target_oid_str = try git.oidToString(target_oid);
         try writer.writeAll("<tr><th>Tagged Commit</th><td>");
-        try shared.writeCommitLink(ctx, writer, &target_oid_str, target_oid_str[0..7]);
+        try shared.writeCommitLink(ctx, writer, target_oid_str.slice(), target_oid_str.short());
 
         // Get commit summary
         var commit = try git_repo.lookupCommit(target_oid);
@@ -135,7 +135,7 @@ pub fn tag(ctx: *gitweb.Context, writer: anytype) !void {
         // Target commit
         const commit_oid_str = try git.oidToString(oid);
         try writer.writeAll("<tr><th>Points to</th><td>");
-        try shared.writeCommitLink(ctx, writer, &commit_oid_str, commit_oid_str[0..7]);
+        try shared.writeCommitLink(ctx, writer, commit_oid_str.slice(), commit_oid_str.short());
 
         // Get commit summary
         var commit = try git_repo.lookupCommit(oid);
@@ -177,7 +177,7 @@ fn showCommitInfo(ctx: *gitweb.Context, repo: *git.Repository, commit: *git.Comm
 
     // Commit ID
     try writer.writeAll("<tr><th>Commit</th><td>");
-    try shared.writeCommitLink(ctx, writer, &oid_str, &oid_str);
+    try shared.writeCommitLink(ctx, writer, oid_str.slice(), oid_str.slice());
     try writer.writeAll("</td></tr>\n");
 
     // Author
@@ -213,7 +213,7 @@ fn showCommitInfo(ctx: *gitweb.Context, repo: *git.Repository, commit: *git.Comm
             try writer.print("Parent {d}", .{i + 1});
         }
         try writer.writeAll("</th><td>");
-        try shared.writeCommitLink(ctx, writer, &parent_oid_str, parent_oid_str[0..7]);
+        try shared.writeCommitLink(ctx, writer, parent_oid_str.slice(), parent_oid_str.short());
 
         // Show parent's summary
         const parent_summary = parent.summary();
@@ -231,7 +231,7 @@ fn showCommitInfo(ctx: *gitweb.Context, repo: *git.Repository, commit: *git.Comm
     const tree_oid_str = try git.oidToString(tree.id());
 
     try writer.writeAll("<tr><th>Tree</th><td>");
-    try shared.writeTreeLink(ctx, writer, &oid_str, null, tree_oid_str[0..7]);
+    try shared.writeTreeLink(ctx, writer, oid_str.slice(), null, tree_oid_str.short());
     try writer.writeAll("</td></tr>\n");
 
     try writer.writeAll("</table>\n");

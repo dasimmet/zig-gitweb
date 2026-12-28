@@ -77,7 +77,7 @@ const StatsData = struct {
     recent_commits: std.ArrayList(CommitInfo),
 
     const CommitInfo = struct {
-        oid: [40]u8,
+        oid: git.OidHex,
         author: []const u8,
         timestamp: i64,
         message: []const u8,
@@ -206,8 +206,7 @@ fn collectStatisticsFromWalk(ctx: *gitweb.Context, repo: *git.Repository, walk: 
                 .timestamp = timestamp,
                 .message = try ctx.allocator.dupe(u8, message),
             };
-            const oid_str = try git.oidToString(&oid);
-            @memcpy(&commit_info.oid, oid_str[0..40]);
+            commit_info.oid = try git.oidToString(&oid);
             try stats_data.recent_commits.append(ctx.allocator, commit_info);
         }
 

@@ -75,7 +75,7 @@ pub fn commit(ctx: *gitweb.Context, writer: anytype) !void {
 
     const oid_str = try git.oidToString(commit_obj.id());
 
-    try writer.print("<h2>Commit {s}", .{oid_str[0..7]});
+    try writer.print("<h2>Commit {s}", .{oid_str.short()});
 
     // Check for branches and tags at this commit
     var refs_found = false;
@@ -209,7 +209,7 @@ pub fn commit(ctx: *gitweb.Context, writer: anytype) !void {
             try writer.print("Parent {d}", .{i + 1});
         }
         try writer.writeAll("</th><td>");
-        try shared.writeCommitLink(ctx, writer, &parent_oid_str, parent_oid_str[0..7]);
+        try shared.writeCommitLink(ctx, writer, parent_oid_str.slice(), parent_oid_str.short());
 
         // Show parent's summary
         const parent_summary = parent.summary();
@@ -228,7 +228,7 @@ pub fn commit(ctx: *gitweb.Context, writer: anytype) !void {
 
     try writer.writeAll("<tr><th>Tree</th><td>");
     // Pass the commit ID, not the tree ID, since tree view expects a commit
-    try shared.writeTreeLink(ctx, writer, &oid_str, null, tree_oid_str[0..7]);
+    try shared.writeTreeLink(ctx, writer, oid_str.slice(), null, tree_oid_str.short());
     try writer.writeAll("</td></tr>\n");
 
     try writer.writeAll("</table>\n");
@@ -380,7 +380,7 @@ fn showCommitDiff(ctx: *gitweb.Context, repo: *git.Repository, commit_obj: *git.
                 try writer.print("r={s}&", .{r.name});
             }
             try writer.writeAll("cmd=blob");
-            try writer.print("&id={s}", .{commit_oid_str});
+            try writer.print("&id={s}", .{commit_oid_str.slice()});
             try writer.writeAll("&path=");
             try html.urlEncodePath(writer, file_path);
             try writer.writeAll("'>view</a> | ");
@@ -391,7 +391,7 @@ fn showCommitDiff(ctx: *gitweb.Context, repo: *git.Repository, commit_obj: *git.
                 try writer.print("r={s}&", .{r.name});
             }
             try writer.writeAll("cmd=blame");
-            try writer.print("&id={s}", .{commit_oid_str});
+            try writer.print("&id={s}", .{commit_oid_str.slice()});
             try writer.writeAll("&path=");
             try html.urlEncodePath(writer, file_path);
             try writer.writeAll("'>blame</a> | ");
@@ -405,7 +405,7 @@ fn showCommitDiff(ctx: *gitweb.Context, repo: *git.Repository, commit_obj: *git.
         try writer.writeAll("cmd=log");
 
         // Use the commit SHA as the starting point for the log
-        try writer.print("&id={s}", .{commit_oid_str});
+        try writer.print("&id={s}", .{commit_oid_str.slice()});
 
         try writer.writeAll("&path=");
         try html.urlEncodePath(writer, file_path);

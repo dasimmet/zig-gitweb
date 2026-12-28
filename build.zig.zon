@@ -5,8 +5,8 @@
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
         .libgit2 = .{
-            .url = "git+https://github.com/allyourcodebase/libgit2#5dde0198ab06957bc3367a1c7158a2007a0efbae",
-            .hash = "libgit2-1.0.0+1.9.0-uizqTdn9AADHbRkXInOZeG8urdf69XCpUgvdKVt_e3Vf",
+            .url = "git+https://github.com/dasimmet/libgit2?ref=feat/experimental-sha256#be021304fd8d38564f65e88f753643256b54ec57",
+            .hash = "libgit2-1.0.0+1.9.0-uizqTUECAQAxTM-kK6P1tOIn4L7T6cYz5qO40dS9P8Kw",
         },
     },
     .paths = .{

@@ -33,11 +33,9 @@ pub fn blob(ctx: *gitweb.Context, writer: anytype) !void {
     // Get the commit - try id first, then h, then default to HEAD
     var commit = blk: {
         if (ctx.query.get("id")) |id_str| {
-            // Try to parse as OID
-            var oid: git.c.git_oid = undefined;
-            if (git.c.git_oid_fromstr(&oid, id_str.ptr) == 0) {
+            if (git.stringToOid(id_str)) |oid| {
                 break :blk try git_repo.lookupCommit(&oid);
-            }
+            } else |_| {}
         }
 
         // Try branch/ref name
@@ -73,7 +71,7 @@ pub fn blob(ctx: *gitweb.Context, writer: anytype) !void {
         const author = commit.author();
 
         try writer.writeAll("<div class='blob-commit-info'>");
-        try writer.print("Viewing at commit <a href='?r={s}&cmd=commit&id={s}'>{s}</a>", .{ repo.name, commit_oid_str, commit_oid_str[0..7] });
+        try writer.print("Viewing at commit <a href='?r={s}&cmd=commit&id={s}'>{s}</a>", .{ repo.name, commit_oid_str.slice(), commit_oid_str.short() });
         try writer.writeAll(" — ");
         try html.htmlEscape(writer, commit_summary);
         try writer.writeAll(" (");
@@ -364,7 +362,7 @@ fn displayHexDump(ctx: *gitweb.Context, path: []const u8, blob_oid: *const c.git
 
     // Display blob SHA
     const oid_str = try git.oidToString(blob_oid);
-    try writer.print("<div class='blob-info'>blob: {s} (plain)</div>\n", .{oid_str});
+    try writer.print("<div class='blob-info'>blob: {s} (plain)</div>\n", .{oid_str.slice()});
 
     // Hex dump table
     try writer.writeAll("<div class='hex-dump'>\n");

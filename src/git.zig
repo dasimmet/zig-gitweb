@@ -548,10 +548,33 @@ pub const Tag = struct {
     ref: Reference,
 };
 
-pub fn oidToString(oid: *const c.git_oid) ![40]u8 {
-    var buf: [41]u8 = undefined;
+pub const max_oid_size = c.GIT_OID_MAX_SIZE;
+pub const max_oid_hex_size = c.GIT_OID_MAX_HEXSIZE;
+
+pub const OidHex = struct {
+    buf: [max_oid_hex_size]u8 = undefined,
+    len: usize = 0,
+
+    pub fn slice(self: *const OidHex) []const u8 {
+        return self.buf[0..self.len];
+    }
+
+    pub fn short(self: *const OidHex) []const u8 {
+        return self.buf[0..@min(7, self.len)];
+    }
+
+    pub fn format(self: OidHex, writer: *std.Io.Writer) std.Io.Writer.Error!void {
+        try writer.writeAll(self.buf[0..self.len]);
+    }
+};
+
+pub fn oidToString(oid: *const c.git_oid) !OidHex {
+    var buf: [max_oid_hex_size + 1]u8 = undefined;
     _ = c.git_oid_tostr(&buf, buf.len, oid);
-    return buf[0..40].*;
+    const len = std.mem.indexOfScalar(u8, &buf, 0) orelse max_oid_hex_size;
+    var result: OidHex = .{ .len = len };
+    @memcpy(result.buf[0..len], buf[0..len]);
+    return result;
 }
 
 pub fn stringToOid(str: []const u8) !c.git_oid {
@@ -559,7 +582,14 @@ pub fn stringToOid(str: []const u8) !c.git_oid {
     const c_str = try std.heap.c_allocator.dupeSentinel(u8, str, 0);
     defer std.heap.c_allocator.free(c_str);
 
-    if (c.git_oid_fromstr(&oid, c_str) != 0) {
+    const oid_type: c.git_oid_t = if (str.len == c.GIT_OID_SHA256_HEXSIZE)
+        c.GIT_OID_SHA256
+    else if (str.len == c.GIT_OID_SHA1_HEXSIZE)
+        c.GIT_OID_SHA1
+    else
+        return GitError.InvalidObject;
+
+    if (c.git_oid_fromstr(&oid, c_str, oid_type) != 0) {
         return GitError.InvalidObject;
     }
     return oid;
@@ -605,16 +635,16 @@ test "GitError mapping" {
 }
 
 test "oidToString stringToOid" {
-    // This test requires a valid OID, so we'll create one from a known SHA
-    const test_sha = "1234567890abcdef1234567890abcdef12345678";
-    const oid = stringToOid(test_sha) catch |err| {
-        // If stringToOid fails, we can't test oidToString either
-        try testing.expect(err == GitError.InvalidObject);
-        return;
-    };
+    const test_sha1 = "1234567890abcdef1234567890abcdef12345678";
+    const oid1 = try stringToOid(test_sha1);
+    const sha1_back = try oidToString(&oid1);
+    try testing.expectEqualStrings(test_sha1, sha1_back.slice());
 
-    const sha_back = try oidToString(&oid);
-    try testing.expectEqualStrings(test_sha, &sha_back);
+    const test_sha256 = "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef";
+    const oid256 = try stringToOid(test_sha256);
+    const sha256_back = try oidToString(&oid256);
+    try testing.expectEqualStrings(test_sha256, sha256_back.slice());
+    try testing.expectEqual(@as(u8, c.GIT_OID_SHA256), oid256.type);
 }
 
 test signatureToString {

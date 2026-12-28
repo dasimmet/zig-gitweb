@@ -80,9 +80,9 @@ fn showRecentCommits(ctx: *gitweb.Context, repo: *gitweb.Repo, writer: anytype) 
             const oid_str = try git.oidToString(target);
 
             // Only allocate if needed
-            const result = try refs_map.getOrPut(oid_str[0..40]);
+            const result = try refs_map.getOrPut(oid_str.slice());
             if (!result.found_existing) {
-                const key = try ctx.allocator.dupe(u8, oid_str[0..40]);
+                const key = try ctx.allocator.dupe(u8, oid_str.slice());
                 result.key_ptr.* = key;
                 result.value_ptr.* = std.ArrayList(shared.CommitItemInfo.RefInfo).empty;
             }
@@ -108,9 +108,9 @@ fn showRecentCommits(ctx: *gitweb.Context, repo: *gitweb.Repo, writer: anytype) 
         const oid_str = try git.oidToString(target);
 
         // Only allocate if needed
-        const result = try refs_map.getOrPut(oid_str[0..40]);
+        const result = try refs_map.getOrPut(oid_str.slice());
         if (!result.found_existing) {
-            const key = try ctx.allocator.dupe(u8, oid_str[0..40]);
+            const key = try ctx.allocator.dupe(u8, oid_str.slice());
             result.key_ptr.* = key;
             result.value_ptr.* = std.ArrayList(shared.CommitItemInfo.RefInfo).empty;
         }
@@ -154,20 +154,17 @@ fn showRecentCommits(ctx: *gitweb.Context, repo: *gitweb.Repo, writer: anytype) 
         const commit_time = commit.time();
         const commit_summary = commit.summary();
 
-        var oid_buf: [40]u8 = undefined;
-        @memcpy(&oid_buf, oid_str[0..40]);
-
         const truncated = parsing.truncateString(commit_summary, @intCast(ctx.cfg.max_msg_len));
 
         // Get refs for this commit if any
-        const refs = if (refs_map.get(&oid_str)) |ref_list|
+        const refs = if (refs_map.get(oid_str.slice())) |ref_list|
             ref_list.items
         else
             null;
 
         // Use shared rendering function
         try shared.writeCommitItem(ctx, writer, shared.CommitItemInfo{
-            .oid_str = oid_buf,
+            .oid_str = oid_str,
             .message = truncated,
             .author_name = std.mem.span(author_sig.name),
             .timestamp = commit_time,
@@ -207,7 +204,7 @@ fn showBranches(ctx: *gitweb.Context, repo: *gitweb.Repo, writer: anytype) !void
     const BranchInfo = struct {
         branch: git.Branch,
         timestamp: i64,
-        oid_str: [40]u8,
+        oid_str: git.OidHex,
         author_name: []const u8,
         message: []const u8,
         is_head: bool,
@@ -233,15 +230,12 @@ fn showBranches(ctx: *gitweb.Context, repo: *gitweb.Repo, writer: anytype) !void
             const commit_time = commit.time();
             const commit_message = commit.message(); // Get full message, not summary
 
-            var oid_buf: [40]u8 = undefined;
-            @memcpy(&oid_buf, oid_str[0..40]);
-
             const is_head = if (head_name) |h| std.mem.eql(u8, @constCast(&branch.ref).name(), h) else false;
 
             try branch_infos.append(ctx.allocator, BranchInfo{
                 .branch = branch,
                 .timestamp = commit_time,
-                .oid_str = oid_buf,
+                .oid_str = oid_str,
                 .author_name = std.mem.span(author_sig.name),
                 .message = commit_message,
                 .is_head = is_head,
@@ -304,7 +298,7 @@ fn showTags(ctx: *gitweb.Context, repo: *gitweb.Repo, writer: anytype) !void {
     const TagInfo = struct {
         tag: git.Tag,
         timestamp: i64,
-        oid_str: [40]u8,
+        oid_str: git.OidHex,
         author_name: []const u8,
         message: []const u8,
     };
@@ -352,13 +346,10 @@ fn showTags(ctx: *gitweb.Context, repo: *gitweb.Repo, writer: anytype) !void {
             message_to_use = commit.message();
         }
 
-        var oid_buf: [40]u8 = undefined;
-        @memcpy(&oid_buf, oid_str[0..40]);
-
         try tag_infos.append(ctx.allocator, TagInfo{
             .tag = tag,
             .timestamp = commit_time,
-            .oid_str = oid_buf,
+            .oid_str = oid_str,
             .author_name = std.mem.span(author_sig.name),
             .message = message_to_use,
         });

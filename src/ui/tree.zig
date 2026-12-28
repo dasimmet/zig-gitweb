@@ -31,16 +31,14 @@ pub fn tree(ctx: *gitweb.Context, writer: anytype) !void {
     // Get the commit - try id first, then h, then default to HEAD
     var commit = blk: {
         if (ctx.query.get("id")) |id_str| {
-            // Try to parse as OID
-            var oid: git.c.git_oid = undefined;
-            if (git.c.git_oid_fromstr(&oid, id_str.ptr) == 0) {
+            if (git.stringToOid(id_str)) |oid| {
                 const commit_obj = git_repo.lookupCommit(&oid) catch {
                     try writer.writeAll("<p>Commit not found.</p>\n");
                     try writer.writeAll("</div>\n");
                     return;
                 };
                 break :blk commit_obj;
-            }
+            } else |_| {}
         }
 
         // Try branch/ref name

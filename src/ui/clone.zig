@@ -57,12 +57,12 @@ pub fn info(ctx: *gitweb.Context, writer: anytype) !void {
             // First ref includes capabilities
             if (first) {
                 var buf: [512]u8 = undefined;
-                const line = try std.fmt.bufPrint(&buf, "{s} HEAD\x00multi_ack thin-pack side-band side-band-64k ofs-delta shallow deepen-since deepen-not deepen-relative no-progress include-tag multi_ack_detailed symref=HEAD:refs/heads/master agent=zgit/0.1\n", .{oid_str});
+                const line = try std.fmt.bufPrint(&buf, "{s} HEAD\x00multi_ack thin-pack side-band side-band-64k ofs-delta shallow deepen-since deepen-not deepen-relative no-progress include-tag multi_ack_detailed symref=HEAD:refs/heads/master agent=zgit/0.1\n", .{oid_str.slice()});
                 try writePktLine(writer, line);
                 first = false;
             } else {
                 var buf: [128]u8 = undefined;
-                const line = try std.fmt.bufPrint(&buf, "{s} HEAD\n", .{oid_str});
+                const line = try std.fmt.bufPrint(&buf, "{s} HEAD\n", .{oid_str.slice()});
                 try writePktLine(writer, line);
             }
         }
@@ -96,12 +96,12 @@ pub fn info(ctx: *gitweb.Context, writer: anytype) !void {
                     if (first) {
                         // Use a buffer to avoid allocation
                         var buf: [512]u8 = undefined;
-                        const line = try std.fmt.bufPrint(&buf, "{s} {s}\x00multi_ack thin-pack side-band side-band-64k ofs-delta shallow deepen-since deepen-not deepen-relative no-progress include-tag multi_ack_detailed agent=zgit/0.1\n", .{ oid_str, name });
+                        const line = try std.fmt.bufPrint(&buf, "{s} {s}\x00multi_ack thin-pack side-band side-band-64k ofs-delta shallow deepen-since deepen-not deepen-relative no-progress include-tag multi_ack_detailed agent=zgit/0.1\n", .{ oid_str.slice(), name });
                         try writePktLine(writer, line);
                         first = false;
                     } else {
                         var buf: [256]u8 = undefined;
-                        const line = try std.fmt.bufPrint(&buf, "{s} {s}\n", .{ oid_str, name });
+                        const line = try std.fmt.bufPrint(&buf, "{s} {s}\n", .{ oid_str.slice(), name });
                         try writePktLine(writer, line);
                     }
                 }
@@ -111,12 +111,12 @@ pub fn info(ctx: *gitweb.Context, writer: anytype) !void {
 
             if (first) {
                 var buf: [512]u8 = undefined;
-                const line = try std.fmt.bufPrint(&buf, "{s} {s}\x00multi_ack thin-pack side-band side-band-64k ofs-delta shallow deepen-since deepen-not deepen-relative no-progress include-tag multi_ack_detailed agent=zgit/0.1\n", .{ oid_str, name });
+                const line = try std.fmt.bufPrint(&buf, "{s} {s}\x00multi_ack thin-pack side-band side-band-64k ofs-delta shallow deepen-since deepen-not deepen-relative no-progress include-tag multi_ack_detailed agent=zgit/0.1\n", .{ oid_str.slice(), name });
                 try writePktLine(writer, line);
                 first = false;
             } else {
                 var buf: [256]u8 = undefined;
-                const line = try std.fmt.bufPrint(&buf, "{s} {s}\n", .{ oid_str, name });
+                const line = try std.fmt.bufPrint(&buf, "{s} {s}\n", .{ oid_str.slice(), name });
                 try writePktLine(writer, line);
             }
         }
@@ -131,7 +131,7 @@ pub fn info(ctx: *gitweb.Context, writer: anytype) !void {
                 if (peeled_oid != null) {
                     const peeled_str = try git.oidToString(@ptrCast(peeled_oid));
                     var buf: [256]u8 = undefined;
-                    const line = try std.fmt.bufPrint(&buf, "{s} {s}^{{}}\n", .{ peeled_str, name });
+                    const line = try std.fmt.bufPrint(&buf, "{s} {s}^{{}}\n", .{ peeled_str.slice(), name });
                     try writePktLine(writer, line);
                 }
             }

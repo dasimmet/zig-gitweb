@@ -147,10 +147,11 @@ fn writeAtomEntry(ctx: *gitweb.Context, writer: anytype, commit: *git.Commit, ho
     try writer.writeAll("</title>\n");
 
     // Entry ID (unique identifier)
-    var oid_str: [40]u8 = undefined;
-    _ = c.git_oid_fmt(&oid_str, commit.id());
+    const oid = commit.id();
+    const oid_str = try git.oidToString(oid);
+    const scheme = if (oid.type == c.GIT_OID_SHA256) "sha256" else "sha1";
 
-    try writer.print("    <id>urn:sha1:{s}</id>\n", .{&oid_str});
+    try writer.print("    <id>urn:{s}:{s}</id>\n", .{ scheme, oid_str.slice() });
 
     // Author information
     const author = commit.author();
@@ -179,7 +180,7 @@ fn writeAtomEntry(ctx: *gitweb.Context, writer: anytype, commit: *git.Commit, ho
     try writer.writeAll("</updated>\n");
 
     // Link to commit page
-    try writer.print("    <link rel='alternate' type='text/html' href='http://{s}{s}?r={s}&cmd=commit&id={s}'/>\n", .{ host, script_name, repo.name, &oid_str });
+    try writer.print("    <link rel='alternate' type='text/html' href='http://{s}{s}?r={s}&cmd=commit&id={s}'/>\n", .{ host, script_name, repo.name, oid_str.slice() });
 
     // Content (full commit message)
     try writer.writeAll("    <content type='text'>");

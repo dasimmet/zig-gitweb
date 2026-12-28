@@ -76,7 +76,7 @@ pub fn diff(ctx: *gitweb.Context, writer: anytype) !void {
             defer parent.free();
             const parent_oid_array = try git.oidToString(parent.id());
             // Allocate a copy of the OID string for the query
-            const parent_oid_str = try ctx.allocator.dupe(u8, &parent_oid_array);
+            const parent_oid_str = try ctx.allocator.dupe(u8, parent_oid_array.slice());
             ctx.query.set("id2", parent_oid_str) catch {};
             break :blk parent_oid_str;
         } else {
@@ -155,9 +155,9 @@ pub fn diff(ctx: *gitweb.Context, writer: anytype) !void {
 
     try writer.writeAll("<div class='diff-header'>\n");
     try writer.print("<strong>Comparing:</strong> ", .{});
-    try shared.writeCommitLink(ctx, writer, &oid2_str, oid2_str[0..7]);
+    try shared.writeCommitLink(ctx, writer, oid2_str.slice(), oid2_str.short());
     try writer.writeAll(" ... ");
-    try shared.writeCommitLink(ctx, writer, &oid1_str, oid1_str[0..7]);
+    try shared.writeCommitLink(ctx, writer, oid1_str.slice(), oid1_str.short());
 
     if (path) |p| {
         try writer.print(" (filtered to: {s})", .{p});
@@ -187,19 +187,19 @@ pub fn diff(ctx: *gitweb.Context, writer: anytype) !void {
     if (std.mem.eql(u8, diff_type, "unified")) {
         try writer.writeAll("<span class='btn btn-active'>Unified</span>");
     } else {
-        try writer.print("<a class='btn' href='?r={s}&cmd=diff&id={s}&id2={s}&dt=unified'>Unified</a>", .{ repo.name, oid1_str, oid2_str });
+        try writer.print("<a class='btn' href='?r={s}&cmd=diff&id={s}&id2={s}&dt=unified'>Unified</a>", .{ repo.name, oid1_str.slice(), oid2_str.slice() });
     }
 
     if (std.mem.eql(u8, diff_type, "ssdiff")) {
         try writer.writeAll("<span class='btn btn-active'>Side-by-side</span>");
     } else {
-        try writer.print("<a class='btn' href='?r={s}&cmd=diff&id={s}&id2={s}&dt=ssdiff'>Side-by-side</a>", .{ repo.name, oid1_str, oid2_str });
+        try writer.print("<a class='btn' href='?r={s}&cmd=diff&id={s}&id2={s}&dt=ssdiff'>Side-by-side</a>", .{ repo.name, oid1_str.slice(), oid2_str.slice() });
     }
 
     if (std.mem.eql(u8, diff_type, "stat")) {
         try writer.writeAll("<span class='btn btn-active'>Stat only</span>");
     } else {
-        try writer.print("<a class='btn' href='?r={s}&cmd=diff&id={s}&id2={s}&dt=stat'>Stat only</a>", .{ repo.name, oid1_str, oid2_str });
+        try writer.print("<a class='btn' href='?r={s}&cmd=diff&id={s}&id2={s}&dt=stat'>Stat only</a>", .{ repo.name, oid1_str.slice(), oid2_str.slice() });
     }
 
     try writer.writeAll("</div>\n");

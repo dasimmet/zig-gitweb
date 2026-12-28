@@ -36,8 +36,9 @@ pub fn blame(ctx: *gitweb.Context, writer: anytype) !void {
     // Get the commit - try id first, then h, then default to HEAD
     var commit_oid: git.c.git_oid = undefined;
     if (ctx.query.get("id")) |id_str| {
-        // Try to parse as OID
-        if (git.c.git_oid_fromstr(&commit_oid, id_str.ptr) != 0) {
+        if (git.stringToOid(id_str)) |parsed_oid| {
+            commit_oid = parsed_oid;
+        } else |_| {
             // If parsing fails, try as ref
             const ref_name = id_str;
             var ref = git_repo.getReference(ref_name) catch git_repo.getHead() catch {
@@ -174,8 +175,7 @@ pub fn blame(ctx: *gitweb.Context, writer: anytype) !void {
     var line_num: u32 = 1;
     var prev_hunk: ?*const c.git_blame_hunk = null;
 
-    // Pre-allocate buffer for OID strings
-    var oid_buf: [41]u8 = undefined;
+    // Pre-allocate buffer for OID strings (no longer needed)
 
     while (lines.next()) |line| {
         const hunk = c.git_blame_get_hunk_byline(blame_obj, line_num);
@@ -189,8 +189,8 @@ pub fn blame(ctx: *gitweb.Context, writer: anytype) !void {
             if (!is_same_hunk) {
                 // Commit hash - convert OID once per hunk
                 try writer.writeAll("<td class='blame-commit'>");
-                _ = c.git_oid_tostr(&oid_buf, oid_buf.len, &hunk.*.final_commit_id);
-                try shared.writeCommitLink(ctx, writer, &oid_buf, oid_buf[0..7]);
+                const oid_hex = try git.oidToString(&hunk.*.final_commit_id);
+                try shared.writeCommitLink(ctx, writer, oid_hex.slice(), oid_hex.short());
                 try writer.writeAll("</td>");
 
                 // Author

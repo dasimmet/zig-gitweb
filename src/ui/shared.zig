@@ -189,12 +189,11 @@ pub fn collectRefsMap(ctx: *gitweb.Context, repo: *git.Repository) !std.StringHa
             defer @constCast(&branch.ref).free();
 
             const oid = @constCast(&branch.ref).target() orelse continue;
-            var oid_str: [40]u8 = undefined;
-            _ = git.c.git_oid_fmt(&oid_str, oid);
+            const oid_str = try git.oidToString(oid);
 
-            const result = try refs_map.getOrPut(&oid_str);
+            const result = try refs_map.getOrPut(oid_str.slice());
             if (!result.found_existing) {
-                const key = try ctx.allocator.dupe(u8, &oid_str);
+                const key = try ctx.allocator.dupe(u8, oid_str.slice());
                 result.key_ptr.* = key;
                 result.value_ptr.* = std.ArrayList([]const u8).empty;
             }
@@ -216,12 +215,11 @@ pub fn collectRefsMap(ctx: *gitweb.Context, repo: *git.Repository) !std.StringHa
 
     for (tags) |tag| {
         const oid = @constCast(&tag.ref).target() orelse continue;
-        var oid_str: [40]u8 = undefined;
-        _ = git.c.git_oid_fmt(&oid_str, oid);
+        const oid_str = try git.oidToString(oid);
 
-        const result = try refs_map.getOrPut(&oid_str);
+        const result = try refs_map.getOrPut(oid_str.slice());
         if (!result.found_existing) {
-            const key = try ctx.allocator.dupe(u8, &oid_str);
+            const key = try ctx.allocator.dupe(u8, oid_str.slice());
             result.key_ptr.* = key;
             result.value_ptr.* = std.ArrayList([]const u8).empty;
         }
@@ -308,10 +306,9 @@ pub fn writeCommitRow(ctx: *gitweb.Context, writer: anytype, commit: *git.Commit
     // Message column with refs
     try writer.writeAll("<td class='message'>");
 
-    var oid_str: [40]u8 = undefined;
-    _ = git.c.git_oid_fmt(&oid_str, &commit.oid);
+    const oid_str = try git.oidToString(&commit.oid);
 
-    try writeCommitLink(ctx, writer, &oid_str, null);
+    try writeCommitLink(ctx, writer, oid_str.slice(), null);
     try writer.writeAll(" ");
 
     const parsed = parsing.parseCommitMessage(commit.getMessage());
@@ -330,7 +327,7 @@ pub fn writeCommitRow(ctx: *gitweb.Context, writer: anytype, commit: *git.Commit
 pub const BranchItemInfo = struct {
     name: []const u8,
     is_head: bool,
-    oid_str: [40]u8,
+    oid_str: git.OidHex,
     author_name: []const u8,
     message: []const u8,
     timestamp: i64,
@@ -368,7 +365,7 @@ pub fn writeBranchItem(ctx: *gitweb.Context, writer: anytype, info: BranchItemIn
 
     // Commit hash
     try writer.print("<span class='{s}-hash'>", .{css_prefix});
-    try writeCommitLink(ctx, writer, &info.oid_str, info.oid_str[0..7]);
+    try writeCommitLink(ctx, writer, info.oid_str.slice(), info.oid_str.short());
     try writer.writeAll("</span>");
 
     // Author
@@ -388,7 +385,7 @@ pub fn writeBranchItem(ctx: *gitweb.Context, writer: anytype, info: BranchItemIn
 // Shared tag info structure
 pub const TagItemInfo = struct {
     name: []const u8,
-    oid_str: [40]u8,
+    oid_str: git.OidHex,
     author_name: []const u8,
     message: []const u8,
     timestamp: i64,
@@ -419,7 +416,7 @@ pub fn writeTagItem(ctx: *gitweb.Context, writer: anytype, info: TagItemInfo, cs
 
     // Hash
     try writer.print("<span class='{s}-hash'>", .{css_prefix});
-    try writeCommitLink(ctx, writer, &info.oid_str, info.oid_str[0..7]);
+    try writeCommitLink(ctx, writer, info.oid_str.slice(), info.oid_str.short());
     try writer.writeAll("</span>");
 
     // Author
@@ -449,7 +446,7 @@ pub fn writeTagItem(ctx: *gitweb.Context, writer: anytype, info: TagItemInfo, cs
 
 // Shared commit info structure
 pub const CommitItemInfo = struct {
-    oid_str: [40]u8,
+    oid_str: git.OidHex,
     message: []const u8,
     author_name: []const u8,
     timestamp: i64,
@@ -495,7 +492,7 @@ pub fn writeCommitItem(ctx: *gitweb.Context, writer: anytype, info: CommitItemIn
 
     // Commit hash
     try writer.print("<span class='{s}-hash'>", .{css_prefix});
-    try writeCommitLink(ctx, writer, &info.oid_str, info.oid_str[0..7]);
+    try writeCommitLink(ctx, writer, info.oid_str.slice(), info.oid_str.short());
     try writer.writeAll("</span>");
 
     // Author

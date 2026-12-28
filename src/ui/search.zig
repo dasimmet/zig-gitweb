@@ -419,11 +419,8 @@ fn renderSearchResult(ctx: *gitweb.Context, commit: *git.Commit, oid: *const c.g
     const parsed_msg = parsing.parseCommitMessage(message);
 
     // Use the shared commit item format
-    var oid_arr: [40]u8 = undefined;
-    _ = try std.fmt.bufPrint(&oid_arr, "{s}", .{oid_str});
-
     const commit_info = shared.CommitItemInfo{
-        .oid_str = oid_arr,
+        .oid_str = oid_str,
         .message = parsed_msg.subject,
         .author_name = author_name,
         .timestamp = commit_time,
@@ -695,8 +692,7 @@ fn findMatchingLines(ctx: *gitweb.Context, content: []const u8, search_term: []c
 }
 
 fn renderPickaxeMatch(ctx: *gitweb.Context, commit: *git.Commit, oid: *const c.git_oid, match: *PickaxeMatch, writer: anytype) !void {
-    var oid_str: [40]u8 = undefined;
-    _ = c.git_oid_fmt(&oid_str, oid);
+    const oid_str = try git.oidToString(oid);
 
     const message = commit.message();
     const parsed_msg = parsing.parseCommitMessage(message);
@@ -710,9 +706,9 @@ fn renderPickaxeMatch(ctx: *gitweb.Context, commit: *git.Commit, oid: *const c.g
         if (ctx.repo) |r| {
             try writer.print("r={s}&", .{r.name});
         }
-        try writer.print("cmd=commit&id={s}' title='", .{&oid_str});
+        try writer.print("cmd=commit&id={s}' title='", .{oid_str.slice()});
         try html.htmlEscape(writer, parsed_msg.subject);
-        try writer.print("'>{s}</a>", .{oid_str[0..7]});
+        try writer.print("'>{s}</a>", .{oid_str.short()});
         try writer.writeAll("</td>");
 
         // File path column - linked to blob view at this commit with line number
@@ -723,7 +719,7 @@ fn renderPickaxeMatch(ctx: *gitweb.Context, commit: *git.Commit, oid: *const c.g
         }
         try writer.writeAll("cmd=blob&path=");
         try html.urlEncodePath(writer, match.file_path);
-        try writer.print("&id={s}#L{d}'>", .{ &oid_str, line.line_num });
+        try writer.print("&id={s}#L{d}'>", .{ oid_str.slice(), line.line_num });
         try html.htmlEscape(writer, match.file_path);
         try writer.writeAll("</a>");
         try writer.writeAll("</td>");

@@ -269,30 +269,27 @@ pub const Cache = struct {
 
     fn isStaticContent(self: *Cache, ctx: *gitweb.Context) bool {
         _ = self;
-        // Content is static if it references a specific commit SHA
+        // Content is static if it references a specific commit SHA (SHA-1 or SHA-256)
         if (ctx.query.get("id")) |id| {
-            // Check if it's a SHA1 (40 hex chars)
-            if (id.len == 40) {
-                for (id) |c| {
-                    if (!std.ascii.isHex(c)) return false;
-                }
-                return true;
-            }
+            if (isHexOid(id)) return true;
         }
 
         // Snapshots with specific commits are also static
         if (std.mem.eql(u8, ctx.cmd, "snapshot")) {
             if (ctx.query.get("h")) |h| {
-                if (h.len == 40) {
-                    for (h) |c| {
-                        if (!std.ascii.isHex(c)) return false;
-                    }
-                    return true;
-                }
+                if (isHexOid(h)) return true;
             }
         }
 
         return false;
+    }
+
+    fn isHexOid(str: []const u8) bool {
+        if (str.len != 40 and str.len != 64) return false;
+        for (str) |c| {
+            if (!std.ascii.isHex(c)) return false;
+        }
+        return true;
     }
 
     fn shouldCache(self: *Cache, ctx: *gitweb.Context) bool {
@@ -316,20 +313,17 @@ pub const Cache = struct {
         return hasher.finalResult();
     }
 
-    fn getRepoHead(self: *Cache, repo_path: []const u8) ![20]u8 {
+    fn getRepoHead(self: *Cache, repo_path: []const u8) ![git.max_oid_size]u8 {
         _ = self;
-        var result: [20]u8 = undefined;
+        var result: [git.max_oid_size]u8 = @splat(0);
 
         var repo = git.Repository.open(repo_path) catch {
-            // If can't open repo, return zeros
-            @memset(&result, 0);
             return result;
         };
         defer repo.close();
 
         var head_ref: ?*git.c.git_reference = null;
         if (git.c.git_repository_head(&head_ref, repo.repo) != 0) {
-            @memset(&result, 0);
             return result;
         }
         defer if (head_ref) |ref| git.c.git_reference_free(ref);
@@ -337,8 +331,6 @@ pub const Cache = struct {
         const oid = git.c.git_reference_target(head_ref);
         if (oid) |o| {
             @memcpy(&result, &o.*.id);
-        } else {
-            @memset(&result, 0);
         }
 
         return result;

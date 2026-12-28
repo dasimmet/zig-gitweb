@@ -115,10 +115,10 @@ pub fn log(ctx: *gitweb.Context, writer: anytype) !void {
 
         // Get or create entry for this OID
         const oid_str = try git.oidToString(ref_oid);
-        var map_result = try refs_map.getOrPut(&oid_str);
+        var map_result = try refs_map.getOrPut(oid_str.slice());
         if (!map_result.found_existing) {
             // Only allocate if we're creating a new entry
-            const key = try ctx.allocator.dupe(u8, &oid_str);
+            const key = try ctx.allocator.dupe(u8, oid_str.slice());
             map_result.key_ptr.* = key;
             map_result.value_ptr.* = std.ArrayList(RefInfo).empty;
         }
@@ -229,9 +229,6 @@ pub fn log(ctx: *gitweb.Context, writer: anytype) !void {
         const commit_time = commit.time();
         const full_message = commit.message();
 
-        var oid_buf: [40]u8 = undefined;
-        @memcpy(&oid_buf, oid_str[0..40]);
-
         // Determine message to show
         // When collapsed: show full first line (subject)
         // When expanded: show complete message
@@ -242,7 +239,7 @@ pub fn log(ctx: *gitweb.Context, writer: anytype) !void {
             parsed_msg.subject;
 
         // Get refs for this commit if any
-        const refs = if (refs_map.get(&oid_str)) |ref_list|
+        const refs = if (refs_map.get(oid_str.slice())) |ref_list|
             ref_list.items
         else
             null;
@@ -295,7 +292,7 @@ pub fn log(ctx: *gitweb.Context, writer: anytype) !void {
 
         // Commit hash
         try writer.writeAll("<span class='log-hash'>");
-        try shared.writeCommitLink(ctx, writer, &oid_buf, oid_buf[0..7]);
+        try shared.writeCommitLink(ctx, writer, oid_str.slice(), oid_str.short());
         try writer.writeAll("</span>");
 
         // Author

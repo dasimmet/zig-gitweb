@@ -25,7 +25,7 @@ pub fn tags(ctx: *gitweb.Context, writer: anytype) !void {
     // Structure to hold tag information
     const TagInfo = struct {
         name: []const u8,
-        oid_str: [40]u8,
+        oid_str: git.OidHex,
         author_name: []const u8,
         message: []const u8,
         timestamp: i64,
@@ -118,12 +118,10 @@ pub fn tags(ctx: *gitweb.Context, writer: anytype) !void {
         }
 
         const oid_str = try git.oidToString(target_oid);
-        var oid_buf: [40]u8 = undefined;
-        @memcpy(&oid_buf, oid_str[0..40]);
 
         try tag_list.append(ctx.allocator, TagInfo{
             .name = try ctx.allocator.dupe(u8, std.mem.span(tag_name)),
-            .oid_str = oid_buf,
+            .oid_str = oid_str,
             .author_name = author_name_to_use,
             .message = message_to_use,
             .timestamp = timestamp_to_use,
